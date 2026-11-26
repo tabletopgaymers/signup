@@ -1,0 +1,50 @@
+:root {
+    color-scheme: light;
+    font-family: system-ui, sans-serif;
+    color: #162138;
+    background: #f4f6fa;
+}
+
+body {
+    margin: 0;
+    padding: 1.5rem;
+}
+
+.page, .release {
+    max-width: 42rem;
+    margin-inline: auto;
+}
+
+.page {
+    margin-top: clamp(2rem, 12vh, 8rem);
+    padding: clamp(1.5rem, 5vw, 3rem);
+    background: #fff;
+    border: 1px solid #d9e0ed;
+    border-radius: 1rem;
+}
+
+h1 {
+    margin: 0 0 .5rem;
+    font-size: clamp(1.85rem, 6vw, 3rem);
+}
+
+p {
+    margin: 0;
+    line-height: 1.6;
+}
+
+.release {
+    margin-top: 1rem;
+    color: #354660;
+    font-size: .875rem;
+    overflow-wrap: anywhere;
+}
+
+.release summary {
+    cursor: pointer;
+}
+
+.release summary:focus-visible {
+    outline: 2px solid #28519a;
+    outline-offset: .25rem;
+}

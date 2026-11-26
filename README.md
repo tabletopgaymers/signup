@@ -1,0 +1,34 @@
+# TG Signup
+
+Purpose: TG Signup lets convention attendees sign up for the newsletter through a public form and gives TG officers an admin interface to review signups and interact with Mailchimp.
+
+A neutral Laravel 13 application with Blade and Vite, a database-backed local verification step, and no sign-in flow. This checkout can be set up independently of a documentation workspace.
+
+## Local setup
+
+1. Use PHP 8.5 with Laravel's required extensions and `pdo_mysql` for MariaDB or `pdo_sqlite` for approved SQLite. Use Composer 2 and Node 24 with npm. Check that Git ignores `.env`, real SQLite files and sidecars under `database/`, `vendor/`, `node_modules/`, `public/build/`, and `public/hot`. Keep `.env.example` and the lockfiles trackable.
+2. Run `composer install --no-interaction`. If needed, copy `.env.example` to `.env`. Set `APP_NAME`, `APP_ENV=local`, `APP_DEBUG=true` and `APP_URL` to the confirmed Herd HTTPS URL. For a fresh app with no key, run `php artisan key:generate` once. Preserve existing keys.
+3. Default to a new empty Herd MariaDB database and a user scoped to it. Set `DB_CONNECTION=mariadb` and the verified service host, port, database, user and password. For approved disposable SQLite, create the empty file under `database/`, set `DB_CONNECTION=sqlite` and an absolute `DB_DATABASE`, and confirm the file is ignored. Leave `DB_URL` unset unless it is the approved connection configuration. Verify the target independently before migrating. Sample commands below use illustrative values. Run `php artisan migrate` only after the matching target check succeeds. Existing retained data requires separate migration and recovery approval.
+4. Run `php artisan migrate:status`, then `npm ci` and `npm run build`. Link the application checkout in Herd, with `public/` as the Laravel web root, and enable HTTPS. Open the confirmed HTTPS homepage and `/up` to check the page, assets and health. See [Herd site setup](https://herd.laravel.com/docs/windows/sites/managing-sites) and [Herd HTTPS](https://herd.laravel.com/docs/windows/sites/securing-sites).
+5. Open `/_setup/database` on the local site. Expect `{"database":"ok"}` and a query against the migrations table in [Herd Insights](https://herd.laravel.com/docs/windows/debugging/insights) when capture is enabled. The route is local only and returns no row contents. Without capture, record the successful Laravel read and leave capture deferred.
+
+```powershell
+php artisan setup:verify-database --driver=mariadb --database=local_example --host=127.0.0.1 --port=3306
+# Alternative, using the already confirmed absolute SQLite file
+php artisan setup:verify-database --driver=sqlite --database="$PWD/database/local.sqlite"
+```
+
+## Focused checks
+
+Run `php vendor/bin/pint --test` and `php artisan test` from an uncached disposable checkout with the SQLite extension. The tests use isolated configuration and a disposable file for the database target check. For a fresh asset check use `npm run build`. The release indicator defaults to LOCAL for `APP_ENV=local` and REMOTE DEV for `APP_ENV=development`. Set `APP_RELEASE_INDICATOR=false` to hide it. When known, provide `APP_RELEASE_BRANCH` and the full `APP_RELEASE_REVISION` before caching config. Production has no indicator by default.
+
+## Troubleshooting
+
+| Symptom | First check |
+| --- | --- |
+| Wrong hostname or untrusted certificate | Check the linked checkout, web root and HTTPS in Herd, then confirm `APP_URL`. |
+| Wrong database or connection refused | Check the selected driver, service and account, then rerun the target verifier. Apply migrations only once it passes. |
+| Assets missing or linked to the wrong host | Check for an active Vite server or stale `public/hot`. Check the built manifest and run `npm run build`. |
+| Wrong GitHub checkout or deployed revision | Compare the approved repository, branch, and full SHA with the actual local checkout or active hosted release. |
+
+See the [Laravel install guide](https://laravel.com/docs/13.x/installation) and the [license](LICENSE.md).
