@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Actions\SignInMicrosoftOfficer;
+use App\Http\Middleware\MicrosoftTestSession;
 use App\Services\StaffMicrosoftProvider;
 use GuzzleHttp\Client;
 use Illuminate\Http\RedirectResponse;
@@ -61,6 +62,7 @@ class MicrosoftSignInController extends Controller
             }
 
             Auth::guard('web')->login($officer);
+            $request->session()->forget(MicrosoftTestSession::DISPLAY_NAME);
             $request->session()->regenerate(true);
 
             return redirect()->route('admin.home')->header('Cache-Control', 'no-store')->header('Referrer-Policy', 'no-referrer');
@@ -76,13 +78,18 @@ class MicrosoftSignInController extends Controller
 
     public function logout(Request $request): RedirectResponse
     {
-        $isTestUser = $request->user('web')->isMicrosoftTestUser();
-        Auth::guard('web')->logout();
+        $testSignIn = $request->session()->has(MicrosoftTestSession::DISPLAY_NAME)
+            || $request->user('web')?->isMicrosoftTestUser();
+        if ($testSignIn) {
+            Auth::guard('web')->logoutCurrentDevice();
+        } else {
+            Auth::guard('web')->logout();
+        }
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
         $returnTo = config('services.microsoft.post_logout_redirect');
-        if (! $isTestUser && $this->isConfigured() && is_string($returnTo) && $returnTo === route('signed-out')) {
+        if (! $testSignIn && $this->isConfigured() && is_string($returnTo) && $returnTo === route('signed-out')) {
             return redirect()->away($this->provider()->getLogoutUrl($returnTo));
         }
 

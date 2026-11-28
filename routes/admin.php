@@ -6,6 +6,7 @@ use App\Http\Controllers\GiveawayDrawController;
 use App\Http\Controllers\MicrosoftSignInController;
 use App\Http\Controllers\MicrosoftTestSignInController;
 use App\Http\Controllers\RegistrationBrowseController;
+use App\Http\Middleware\MicrosoftTestSession;
 use App\Http\Middleware\RequireMicrosoftTestMode;
 use App\Models\Event;
 use App\Models\Registration;
@@ -22,7 +23,7 @@ Route::get('/auth/microsoft/redirect', [MicrosoftSignInController::class, 'redir
 Route::get('/auth/microsoft/callback', [MicrosoftSignInController::class, 'callback'])
     ->block(30, 35)->name('microsoft.callback');
 Route::post('/sign-out', [MicrosoftSignInController::class, 'logout'])
-    ->middleware('auth:web')->block(15, 20)->name('logout');
+    ->middleware('auth:web')->withoutMiddleware(MicrosoftTestSession::class)->block(15, 20)->name('logout');
 Route::view('/signed-out', 'auth.signed-out')->name('signed-out');
 
 Route::prefix('admin')->name('admin.')->middleware('auth:web')->group(function (): void {

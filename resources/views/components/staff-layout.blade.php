@@ -20,6 +20,9 @@
 <x-tg-ui::app.shell :$title app-name="TG Signup" :$navigation>
     @if ($officer)
         <x-slot:header-actions>
+            @if ($testName = session(\App\Http\Middleware\MicrosoftTestSession::DISPLAY_NAME))
+                <span>{{ $testName }}</span>
+            @endif
             <form method="post" action="{{ route('logout') }}">
                 @csrf
                 <x-tg-ui::app.action type="submit" size="small">Sign out</x-tg-ui::app.action>
