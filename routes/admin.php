@@ -1,8 +1,10 @@
 <?php
 
 use App\Http\Controllers\ConventionManagerController;
+use App\Http\Controllers\EventController;
 use App\Http\Controllers\MicrosoftSignInController;
 use App\Http\Controllers\RegistrationBrowseController;
+use App\Models\Event;
 use App\Models\Registration;
 use App\Models\User;
 use Illuminate\Support\Facades\Route;
@@ -23,6 +25,8 @@ Route::prefix('admin')->name('admin.')->middleware('auth:web')->group(function (
         ->can('viewAny', Registration::class)->name('registrations.index');
     Route::get('/registrations.csv', [RegistrationBrowseController::class, 'export'])
         ->can('export', Registration::class)->name('registrations.export');
+    Route::resource('events', EventController::class)->only(['index', 'create', 'store', 'edit', 'update'])
+        ->middleware('can:manage,'.Event::class);
     Route::get('/convention-managers', [ConventionManagerController::class, 'index'])
         ->can('manageConventionManagers', User::class)->name('convention-managers.index');
     Route::patch('/convention-managers/{officer}', [ConventionManagerController::class, 'update'])

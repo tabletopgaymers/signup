@@ -173,6 +173,7 @@ class RegistrationTest extends TestCase
         return [
             'submission_attempt_id' => $form->viewData('attemptId'),
             'submission_attempt_signature' => $form->viewData('attemptSignature'),
+            'giveaway_shown' => $form->viewData('giveawayShown'),
         ];
     }
 

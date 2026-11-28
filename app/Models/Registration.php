@@ -5,11 +5,13 @@ namespace App\Models;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
+use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class Registration extends Model
 {
     public const SOURCES = [
-        'talked-with-volunteer' => 'Talked with Volunteer',
+        'volunteer' => 'Talked with Volunteer',
         'information-flier' => 'Information Flier',
         'about-us-card' => 'About Us Card',
         'exhibit-hall-booth' => 'Exhibit Hall Booth',
@@ -25,13 +27,35 @@ class Registration extends Model
     #[Scope]
     protected function forOfficerReview(Builder $query): void
     {
-        $query->orderByDesc('accepted_at')->orderByDesc('id');
+        $query->addSelect(['referral_event_name' => Event::select('name')->whereColumn('events.id', 'registrations.referral_event_id')])
+            ->orderByDesc('accepted_at')->orderByDesc('id');
     }
 
     /** Display the source consistently in the staff table and CSV, including older saved keys. */
     public function sourceLabel(): ?string
     {
-        return self::SOURCES[$this->source_key] ?? $this->source_key;
+        return self::SOURCES[self::currentSourceKey($this->source_key)] ?? $this->source_key;
+    }
+
+    /** Keep already printed volunteer links and older saved values compatible with the canonical key. */
+    public static function currentSourceKey(mixed $source): ?string
+    {
+        return $source === 'talked-with-volunteer' ? 'volunteer' : (is_string($source) ? $source : null);
+    }
+
+    public function referralEvent(): BelongsTo
+    {
+        return $this->belongsTo(Event::class);
+    }
+
+    public function selectedEvent(): BelongsTo
+    {
+        return $this->belongsTo(Event::class);
+    }
+
+    public function giveawayEntries(): HasMany
+    {
+        return $this->hasMany(GiveawayEntry::class);
     }
 
     public $timestamps = false;
@@ -47,6 +71,9 @@ class Registration extends Model
         'newsletter',
         'referral_other',
         'referral_other_detail',
+        'referral_event_id',
+        'selected_event_id',
+        'giveaway_answer',
         'source_key',
         'source_other_detail',
         'comments',
@@ -58,6 +85,7 @@ class Registration extends Model
         return [
             'newsletter' => 'boolean',
             'referral_other' => 'boolean',
+            'giveaway_answer' => 'boolean',
             'accepted_at' => 'immutable_datetime',
         ];
     }

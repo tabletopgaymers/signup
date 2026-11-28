@@ -39,7 +39,7 @@ class RegistrationBrowseController extends Controller
                         $this->spreadsheetText($registration->last_name),
                         $this->spreadsheetText($registration->email),
                         $registration->newsletter ? 'Yes' : 'No',
-                        $registration->referral_other ? 'Other' : '',
+                        $registration->referral_other ? 'Other' : $this->spreadsheetText($registration->referral_event_name),
                         $this->spreadsheetText($registration->referral_other_detail),
                         $this->spreadsheetText($registration->sourceLabel()),
                         $this->spreadsheetText($registration->source_other_detail),

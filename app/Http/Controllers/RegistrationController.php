@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Actions\SubmitRegistration;
 use App\Http\Requests\StoreRegistrationRequest;
+use App\Models\Event;
 use App\Models\Registration;
 use App\Services\TurnstileVerification;
 use Illuminate\Contracts\Cache\LockTimeoutException;
@@ -24,11 +25,25 @@ class RegistrationController extends Controller
         $attemptId = $retry && is_string($previousAttempt) && Str::isUuid($previousAttempt)
             ? $previousAttempt
             : (string) Str::uuid();
-        $source = $retry ? $request->old('source_key') : $request->query('source');
+        $source = Registration::currentSourceKey($retry ? $request->old('source_key') : $request->query('source'));
+        $events = Event::orderBy('start_date', 'desc')->orderBy('name')->orderBy('id')->get();
+        $openGiveaways = Event::activeAt(now('UTC'))->where('giveaway_enabled', true)
+            ->orderBy('name')->orderBy('id')->get();
+        $showGiveaway = $openGiveaways->isNotEmpty() || ($retry && $request->old('giveaway_shown') === '1');
+        $giveawayShown = $showGiveaway ? '1' : '0';
+        $convention = $request->query('convention');
+        $referral = $retry ? $request->old('referral') : (is_string($convention) ? $events->firstWhere('slug', $convention)?->id : null);
+        $priorSelection = $request->old('selected_event_id');
+        $giveawaySelection = $priorSelection ?? ($openGiveaways->count() === 1 ? $openGiveaways->first()->id : null);
 
         return response()->view('registrations.create', [
             'attemptId' => $attemptId,
-            'attemptSignature' => $this->signAttempt($request, $attemptId),
+            'attemptSignature' => $this->signAttempt($request, $attemptId, $giveawayShown),
+            'giveawayShown' => $giveawayShown,
+            'events' => $events,
+            'openGiveaways' => $openGiveaways,
+            'referral' => is_scalar($referral) ? (string) $referral : '',
+            'giveawaySelection' => is_scalar($giveawaySelection) ? (string) $giveawaySelection : '',
             'selectedSource' => is_string($source) && isset(Registration::SOURCES[$source]) ? $source : '',
             'sources' => Registration::SOURCES,
             'newsletter' => ! $retry || (bool) $request->old('newsletter'),
@@ -40,9 +55,11 @@ class RegistrationController extends Controller
     {
         $attemptId = $request->input('submission_attempt_id');
         $signature = $request->input('submission_attempt_signature');
+        $giveawayShown = $request->input('giveaway_shown');
 
-        abort_unless(is_string($attemptId) && Str::isUuid($attemptId)
-            && is_string($signature) && hash_equals($this->signAttempt($request, $attemptId), $signature), 419);
+        abort_unless(is_string($attemptId) && Str::isUuid($attemptId) && is_string($signature)
+            && in_array($giveawayShown, [null, '0', '1'], true)
+            && hash_equals($this->signAttempt($request, $attemptId, $giveawayShown), $signature), 419);
 
         if (! Registration::where('submission_attempt_id', $attemptId)->exists()) {
             $this->throttleNewSubmission($request);
@@ -70,8 +87,14 @@ class RegistrationController extends Controller
         }
     }
 
-    private function signAttempt(Request $request, string $attemptId): string
+    private function signAttempt(Request $request, string $attemptId, ?string $giveawayShown): string
     {
-        return hash_hmac('sha256', $request->session()->token().':'.$attemptId, config('app.key'));
+        // A form opened before Milestone 3 may still submit with the original signature.
+        $message = $request->session()->token().':'.$attemptId;
+        if ($giveawayShown !== null) {
+            $message .= ':'.$giveawayShown;
+        }
+
+        return hash_hmac('sha256', $message, config('app.key'));
     }
 }

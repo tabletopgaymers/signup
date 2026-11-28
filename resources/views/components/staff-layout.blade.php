@@ -8,6 +8,9 @@
             ['label' => 'Administration', 'href' => route('admin.home'), 'current' => request()->routeIs('admin.home')],
             ['label' => 'Registrations', 'href' => route('admin.registrations.index'), 'current' => request()->routeIs('admin.registrations.*')],
         ];
+        if ($officer->can('manage', \App\Models\Event::class)) {
+            $navigation[] = ['label' => 'Events', 'href' => route('admin.events.index'), 'current' => request()->routeIs('admin.events.*')];
+        }
         if ($officer->can('manageConventionManagers', \App\Models\User::class)) {
             $navigation[] = ['label' => 'Convention Managers', 'href' => route('admin.convention-managers.index'), 'current' => request()->routeIs('admin.convention-managers.*')];
         }
