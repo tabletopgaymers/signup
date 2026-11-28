@@ -1,0 +1,21 @@
+@import './actions.css';
+@import './print-tables.css';
+/* Standalone print entry: no application framework/reset or density imports. */
+/* print.js overrides the default after measuring the SKU cells. */
+:root { --app-print-sku-width: 1%; }
+body { font-family: system-ui, sans-serif; color: #000; margin: 1.5rem; }
+main { max-width: 65rem; margin: auto; }
+h1 { font-size: 1.4rem; }
+.print-title { display: flex; justify-content: space-between; align-items: center; gap: 1rem; }
+.print-header { display: grid; grid-template-columns: minmax(0, 1fr) minmax(0, 2fr); gap: 1rem; margin-bottom: 1rem; }
+.print-details { display: grid; grid-template-columns: max-content minmax(0, 1fr); align-content: start; gap: 0 .5rem; margin: 0; line-height: 1.5; }
+.print-details dt { font-weight: bold; }
+.print-details dd { margin: 0; overflow-wrap: anywhere; }
+.print-notes { margin: 0; min-width: 0; border: 1pt solid #000; padding: .35rem .5rem; }
+.print-notes p { margin: 0; white-space: pre-wrap; overflow-wrap: anywhere; }
+/* Document-specific column sizing and space for handwriting. */
+col.print-quantity-column { width: var(--app-print-writing-width); }
+col.print-sku-column { width: var(--app-print-sku-width); }
+.print-sku { white-space: nowrap; }
+.print-quantity { height: 2rem; }
+@media print { body { margin: 0; } button { display: none; } }

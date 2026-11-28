@@ -1,0 +1,17 @@
+.app-shell { --app-workflow-selected: #e5dfef; }
+.app-shell .workflow-tab-panel { min-width: 0; max-width: 100%; overflow-x: auto; overflow-y: hidden; }
+.workflow-navigation { display: flex; gap: .25rem; align-items: flex-end; width: max-content; min-width: 100%; padding: .5rem .5rem 0; border-bottom: 2px solid var(--app-primary); }
+.workflow-tabs { display: flex; flex: none; flex-wrap: nowrap; gap: .25rem; align-items: flex-end; }
+.app-shell .workflow-tabs button, .app-shell .workflow-tabs a.app-action { flex: none; white-space: nowrap; margin: 0; border-radius: .5rem .5rem 0 0; }
+.app-shell .workflow-tabs :focus-visible { outline-offset: -4px; }
+.app-shell .workflow-tabs [aria-selected="true"], .app-shell .workflow-tabs [aria-current="page"] {
+    background: var(--app-workflow-selected); color: var(--app-text, #231c2f);
+    border: 2px solid var(--app-primary, #663399);
+    border-bottom: 0;
+    position: relative;
+}
+.app-shell .workflow-tabs [aria-selected="true"]::after, .app-shell .workflow-tabs [aria-current="page"]::after {
+    content: ""; position: absolute; left: -2px; right: -2px; bottom: -2px; height: 2px;
+    background: var(--app-workflow-selected); border-inline: 2px solid var(--app-primary); pointer-events: none;
+}
+.app-shell .workflow-tabs button, .app-shell .workflow-tabs a.app-action { border-bottom: 0; }

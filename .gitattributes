@@ -1,5 +1,8 @@
 * text=auto eol=lf
 
+# Preserve the imported TG UI distribution byte for byte.
+packages/tg-ui/** -text whitespace=blank-at-eol,space-before-tab,cr-at-eol,-blank-at-eof
+
 *.blade.php diff=html
 *.css diff=css
 *.html diff=html

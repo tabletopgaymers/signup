@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use Illuminate\Database\Eloquent\Attributes\Scope;
+use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 
 class Registration extends Model
@@ -18,6 +20,19 @@ class Registration extends Model
         'social-media' => 'Social Media',
         'other' => 'Other',
     ];
+
+    // The officer list and CSV use the same stable ordering and include repeat submissions.
+    #[Scope]
+    protected function forOfficerReview(Builder $query): void
+    {
+        $query->orderByDesc('accepted_at')->orderByDesc('id');
+    }
+
+    /** Display the source consistently in the staff table and CSV, including older saved keys. */
+    public function sourceLabel(): ?string
+    {
+        return self::SOURCES[$this->source_key] ?? $this->source_key;
+    }
 
     public $timestamps = false;
 

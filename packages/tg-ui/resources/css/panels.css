@@ -1,0 +1,23 @@
+:root { --app-section-gap: 12px; }
+.app-shell[data-density="compact"] { --app-section-gap: 10px; }
+.app-shell[data-density="standard"] { --app-section-gap: 12px; }
+.app-shell[data-density="spacious"] { --app-section-gap: 14px; }
+/* A stack owns section gaps across form/tab boundaries; child panels own only their padding. */
+.app-panel-stack { display: flex; flex-direction: column; gap: var(--app-section-gap); min-width: 0; }
+.app-shell .app-panel-stack > :not(dialog) { margin-block: 0; }
+
+.app-inline-group { display: flex; flex-wrap: wrap; align-items: center; gap: .5rem; }
+.app-shell .app-heading-flush, .app-shell .app-table-panel-copy { margin: 0; }
+
+.app-shell { --app-heading-gap-after: .375rem; }
+
+.app-shell details.app-collapsible-panel.app-saved-list-selector[open] > summary { padding-block-end: var(--app-heading-gap-after); }
+.app-shell details.app-saved-list-selector > summary > h2 { display: inline-block; vertical-align: top; }
+.app-shell .app-saved-list-selector > .app-collapsible-panel-body > form:first-child > .app-field { margin-block-start: 0; }
+.app-shell .app-saved-list-selector > .app-collapsible-panel-body > form:last-of-type > :is(.actions, .app-field:last-of-type) { margin-block-end: var(--app-control-row-gap); }
+
+.app-shell .app-choice-disabled { color: var(--app-muted); }
+
+
+.app-panel-stack[hidden] { display: none; }
+.app-panel-stack > .app-feedback-group:not(:has(> :not([hidden]))) { display: none; }

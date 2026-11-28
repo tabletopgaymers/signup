@@ -1,0 +1,30 @@
+<?php
+
+use App\Http\Controllers\ConventionManagerController;
+use App\Http\Controllers\MicrosoftSignInController;
+use App\Http\Controllers\RegistrationBrowseController;
+use App\Models\Registration;
+use App\Models\User;
+use Illuminate\Support\Facades\Route;
+
+Route::get('/sign-in', [MicrosoftSignInController::class, 'show'])->name('login');
+Route::get('/auth/microsoft/redirect', [MicrosoftSignInController::class, 'redirect'])
+    ->middleware('throttle:30,1')->block(20, 25)->name('microsoft.redirect');
+Route::get('/auth/microsoft/callback', [MicrosoftSignInController::class, 'callback'])
+    ->block(30, 35)->name('microsoft.callback');
+Route::post('/sign-out', [MicrosoftSignInController::class, 'logout'])
+    ->middleware('auth:web')->block(15, 20)->name('logout');
+Route::view('/signed-out', 'auth.signed-out')->name('signed-out');
+
+Route::prefix('admin')->name('admin.')->middleware('auth:web')->group(function (): void {
+    Route::get('/', [RegistrationBrowseController::class, 'home'])
+        ->can('viewAny', Registration::class)->name('home');
+    Route::get('/registrations', [RegistrationBrowseController::class, 'index'])
+        ->can('viewAny', Registration::class)->name('registrations.index');
+    Route::get('/registrations.csv', [RegistrationBrowseController::class, 'export'])
+        ->can('export', Registration::class)->name('registrations.export');
+    Route::get('/convention-managers', [ConventionManagerController::class, 'index'])
+        ->can('manageConventionManagers', User::class)->name('convention-managers.index');
+    Route::patch('/convention-managers/{officer}', [ConventionManagerController::class, 'update'])
+        ->can('changeConventionManager', 'officer')->name('convention-managers.update');
+});
