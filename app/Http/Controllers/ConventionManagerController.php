@@ -10,10 +10,15 @@ use Illuminate\Http\Response;
 
 class ConventionManagerController extends Controller
 {
-    public function index(): Response
+    public function index(Request $request): Response
     {
+        $officers = User::officers();
+        if ($request->user('web')->isMicrosoftTestUser()) {
+            $officers->whereNotNull('microsoft_test_email');
+        }
+
         return response()->view('admin.convention-managers.index', [
-            'officers' => User::officers()->orderBy('name')->orderBy('id')->paginate(25),
+            'officers' => $officers->orderBy('name')->orderBy('id')->paginate(25),
         ])->header('Cache-Control', 'private, no-store');
     }
 

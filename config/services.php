@@ -15,6 +15,7 @@ return [
     */
 
     'microsoft' => [
+        'test_mode' => env('TEST_MODE_MICROSOFT', false),
         'client_id' => env('MICROSOFT_CLIENT_ID'),
         'client_secret' => env('MICROSOFT_CLIENT_SECRET_VALUE'),
         'redirect' => env('MICROSOFT_REDIRECT_URI'),
