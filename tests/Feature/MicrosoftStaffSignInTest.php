@@ -2,6 +2,7 @@
 
 namespace Tests\Feature;
 
+use App\Http\Middleware\MicrosoftTestSession;
 use App\Models\User;
 use Firebase\JWT\JWT;
 use GuzzleHttp\Client;
@@ -47,6 +48,8 @@ class MicrosoftStaffSignInTest extends TestCase
 
     public function test_signed_member_redeems_pkce_and_regenerates_session_without_linking_email(): void
     {
+        config(['services.microsoft.test_mode' => true]);
+        $this->withSession([MicrosoftTestSession::DISPLAY_NAME => 'TEST fixture']);
         $legacy = User::factory()->create(['email' => 'same@example.test']);
         $otherOfficer = User::factory()->create([
             'email' => 'same@example.test',
@@ -60,7 +63,7 @@ class MicrosoftStaffSignInTest extends TestCase
 
         $this->mockMicrosoft($authorization['nonce']);
         $this->get(route('microsoft.callback', ['code' => 'test-code', 'state' => $authorization['state']]))
-            ->assertRedirectToRoute('admin.home');
+            ->assertRedirectToRoute('admin.home')->assertSessionMissing(MicrosoftTestSession::DISPLAY_NAME);
 
         $saved = User::where('microsoft_object_id', self::OBJECT)->sole();
         $this->assertAuthenticatedAs($saved);

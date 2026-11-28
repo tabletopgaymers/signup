@@ -1,5 +1,6 @@
 <?php
 
+use App\Http\Middleware\MicrosoftTestSession;
 use App\Http\Middleware\RequireMicrosoftTestMode;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -16,6 +17,8 @@ return Application::configure(basePath: dirname(__DIR__))
     ->withMiddleware(function (Middleware $middleware): void {
         // The disabled test endpoint returns 404 before session and CSRF handling.
         $middleware->prependToPriorityList(StartSession::class, RequireMicrosoftTestMode::class);
+        $middleware->web(append: [MicrosoftTestSession::class]);
+        $middleware->appendToPriorityList(StartSession::class, MicrosoftTestSession::class);
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['cf-turnstile-response']);
