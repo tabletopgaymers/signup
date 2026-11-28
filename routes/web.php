@@ -1,9 +1,12 @@
 <?php
 
+use App\Http\Controllers\RegistrationController;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Route;
 
-Route::view('/', 'welcome');
+Route::get('/', [RegistrationController::class, 'create'])->name('registrations.create')->block(15, 20);
+Route::post('/registrations', [RegistrationController::class, 'store'])->name('registrations.store')->block(15, 20);
+Route::view('/registrations/thank-you', 'registrations.thank-you')->name('registrations.thank-you')->block(15, 20);
 
 if (app()->environment('local')) {
     Route::get('/_setup/database', function () {

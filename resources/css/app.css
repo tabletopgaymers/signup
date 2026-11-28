@@ -7,7 +7,7 @@
 
 body {
     margin: 0;
-    padding: 1.5rem;
+    padding: clamp(.75rem, 4vw, 2rem);
 }
 
 .page, .release {
@@ -16,8 +16,8 @@ body {
 }
 
 .page {
-    margin-top: clamp(2rem, 12vh, 8rem);
-    padding: clamp(1.5rem, 5vw, 3rem);
+    margin-top: clamp(.5rem, 3vw, 2rem);
+    padding: clamp(1rem, 4vw, 2.5rem);
     background: #fff;
     border: 1px solid #d9e0ed;
     border-radius: 1rem;
@@ -33,6 +33,146 @@ p {
     line-height: 1.6;
 }
 
+.organization {
+    margin-bottom: .5rem;
+    color: #175951;
+    font-weight: 700;
+}
+
+.registration-form {
+    display: grid;
+    gap: 1rem;
+    margin-top: 1.75rem;
+}
+
+.name-fields {
+    display: grid;
+    gap: 1rem;
+}
+
+@media (min-width: 36rem) {
+    .name-fields {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+    }
+}
+
+.registration-form fieldset {
+    display: grid;
+    gap: 1rem;
+    min-width: 0;
+    margin: .5rem 0 0;
+    padding: 1rem 0 0;
+    border: 0;
+    border-top: 1px solid #d9e0ed;
+}
+
+.registration-form legend {
+    padding: 0 .65rem 0 0;
+    color: #175951;
+    font-weight: 700;
+}
+
+.form-field {
+    display: grid;
+    gap: .375rem;
+    min-width: 0;
+}
+
+.form-field .form-field {
+    margin-top: .25rem;
+}
+
+.form-field:has(> select):not(:has(> select > option[value="other"]:checked)) > .form-field {
+    display: none;
+}
+
+.form-field label {
+    font-weight: 600;
+}
+
+.form-field input,
+.form-field select,
+.form-field textarea {
+    box-sizing: border-box;
+    width: 100%;
+    min-height: 2.75rem;
+    padding: .625rem .75rem;
+    border: 1px solid #778499;
+    border-radius: .375rem;
+    background: white;
+    color: inherit;
+    font: inherit;
+}
+
+.checkbox-field {
+    display: flex;
+    align-items: center;
+    gap: .625rem;
+    min-height: 2.75rem;
+}
+
+.checkbox-field input {
+    width: 1.25rem;
+    height: 1.25rem;
+    margin: 0;
+    flex: none;
+    accent-color: #175951;
+}
+
+.registration-form button {
+    max-width: 100%;
+    width: fit-content;
+    min-height: 2.75rem;
+    padding: .625rem 1.25rem;
+    border: 0;
+    border-radius: .375rem;
+    background: #175951;
+    color: white;
+    font: inherit;
+    font-weight: 700;
+    cursor: pointer;
+}
+
+.registration-form button:hover:not(:disabled) {
+    background: #11463f;
+}
+
+.registration-form button:disabled {
+    background: #52626b;
+    cursor: default;
+}
+
+.field-error,
+.form-feedback,
+.form-feedback a {
+    color: #8c2525;
+}
+
+.form-feedback {
+    margin-top: 1rem;
+    padding: .75rem 1rem;
+    border: 1px solid #e4acac;
+    border-radius: .375rem;
+    background: #fff4f4;
+}
+
+.form-feedback ul {
+    margin: .25rem 0 0;
+    padding-inline-start: 1.25rem;
+}
+
+.registration-form [aria-invalid="true"] {
+    border-color: #8c2525;
+}
+
+.return-link {
+    margin-top: 1rem;
+}
+
+a {
+    color: #175951;
+}
+
 .release {
     margin-top: 1rem;
     color: #354660;
@@ -44,7 +184,7 @@ p {
     cursor: pointer;
 }
 
-.release summary:focus-visible {
+:focus-visible {
     outline: 2px solid #28519a;
     outline-offset: .25rem;
 }

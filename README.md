@@ -18,6 +18,12 @@ php artisan setup:verify-database --driver=mariadb --database=local_example --ho
 php artisan setup:verify-database --driver=sqlite --database="$PWD/database/local.sqlite"
 ```
 
+## Ribbon registration
+
+Set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` for the target environment. For local browser checks, use Cloudflare's [documented visible test key pair](https://developers.cloudflare.com/turnstile/troubleshooting/testing/#test-sitekeys). Dev needs the approved hostname-restricted Dev widget and an `APP_URL` matching that hostname. Use separate production keys at cutover. Keep the secret in the environment's approved credential storage. Apply the registration migration to the verified target within its approval.
+
+Registration uses Laravel's session lock to serialize submissions and their replays. Keep a server-side session driver and a cache store that supports atomic locks and is shared by all PHP processes serving the app. The starter's file stores work for a single host with shared storage.
+
 ## Focused checks
 
 Run `php vendor/bin/pint --test` and `php artisan test` from an uncached disposable checkout with the SQLite extension. The tests use isolated configuration and a disposable file for the database target check. For a fresh asset check use `npm run build`. The release indicator defaults to LOCAL for `APP_ENV=local` and REMOTE DEV for `APP_ENV=development`. Set `APP_RELEASE_INDICATOR=false` to hide it. When known, provide `APP_RELEASE_BRANCH` and the full `APP_RELEASE_REVISION` before caching config. Production has no indicator by default.

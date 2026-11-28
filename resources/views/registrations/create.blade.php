@@ -1,0 +1,90 @@
+<x-layout title="Register Your Ribbon · Tabletop Gaymers">
+    @if ($turnstileReady)
+        @push('head')
+            <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
+        @endpush
+    @endif
+
+    <p class="organization">Tabletop Gaymers</p>
+    <h1>Register Your Ribbon</h1>
+    <p>Register your Gaymer or Ally ribbon so we can keep in touch.</p>
+
+    @if ($errors->any())
+        <div class="form-feedback" role="alert">
+            <p>Please review the following fields.</p>
+            <ul>
+                @foreach ($errors->getMessages() as $field => $messages)
+                    <li><a href="#{{ $field }}">{{ $messages[0] }}</a></li>
+                @endforeach
+            </ul>
+        </div>
+    @endif
+
+    <form class="registration-form" action="{{ route('registrations.store') }}" method="post">
+        @csrf
+        <input type="hidden" name="submission_attempt_id" value="{{ $attemptId }}">
+        <input type="hidden" name="submission_attempt_signature" value="{{ $attemptSignature }}">
+
+        <div class="name-fields">
+            <x-registrations.text-field name="first_name" label="First name" autocomplete="given-name" :maxlength="100" required />
+            <x-registrations.text-field name="last_name" label="Last name" autocomplete="family-name" :maxlength="100" required />
+        </div>
+        <x-registrations.text-field name="email" label="Email" type="email" autocomplete="email" :maxlength="254" required />
+        <x-registrations.text-field name="email_confirmation" label="Confirm email" type="email" autocomplete="off" :maxlength="254" required />
+
+        <div>
+            <label class="checkbox-field">
+                <input id="newsletter" name="newsletter" type="checkbox" value="1" @checked($newsletter)
+                       @error('newsletter') aria-invalid="true" aria-describedby="newsletter-error" @enderror>
+                <span>Send me the Tabletop Gaymers newsletter</span>
+            </label>
+            @error('newsletter') <p class="field-error" id="newsletter-error">{{ $message }}</p> @enderror
+        </div>
+
+        <fieldset>
+            <legend>Optional questions</legend>
+
+            <div class="form-field">
+                <label for="referral">Where did you hear about us?</label>
+                <select id="referral" name="referral"
+                        @error('referral') aria-invalid="true" aria-describedby="referral-error" @enderror>
+                    <option value="">Select an answer</option>
+                    <option value="other" @selected(old('referral') === 'other')>Other</option>
+                </select>
+                @error('referral') <p class="field-error" id="referral-error">{{ $message }}</p> @enderror
+                <x-registrations.text-field name="referral_other_detail" label="If you selected Other, where did you hear about us?" :maxlength="200" />
+            </div>
+
+            <div class="form-field">
+                <label for="source_key">What led you here?</label>
+                <select id="source_key" name="source_key"
+                        @error('source_key') aria-invalid="true" aria-describedby="source_key-error" @enderror>
+                    <option value="">Select an answer</option>
+                    @foreach ($sources as $key => $label)
+                        <option value="{{ $key }}" @selected($key === $selectedSource)>{{ $label }}</option>
+                    @endforeach
+                </select>
+                @error('source_key') <p class="field-error" id="source_key-error">{{ $message }}</p> @enderror
+                <x-registrations.text-field name="source_other_detail" label="If you selected Other, what led you here?" :maxlength="200" />
+            </div>
+
+            <div class="form-field">
+                <label for="comments">Comments</label>
+                <textarea id="comments" name="comments" rows="3" maxlength="2000"
+                          @error('comments') aria-invalid="true" aria-describedby="comments-error" @enderror>{{ is_string(old('comments')) ? old('comments') : '' }}</textarea>
+                @error('comments') <p class="field-error" id="comments-error">{{ $message }}</p> @enderror
+            </div>
+        </fieldset>
+
+        <div id="cf-turnstile-response" tabindex="-1">
+            @if ($turnstileReady)
+                <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-size="compact"></div>
+                <noscript><p>Enable JavaScript to complete the security check.</p></noscript>
+            @else
+                <p class="field-error">The security check is temporarily unavailable. Please try again later.</p>
+            @endif
+            @error('cf-turnstile-response') <p class="field-error">{{ $message }}</p> @enderror
+        </div>
+        <button type="submit" @disabled(! $turnstileReady)>Register my ribbon</button>
+    </form>
+</x-layout>
