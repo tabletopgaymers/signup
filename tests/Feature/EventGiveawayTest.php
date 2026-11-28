@@ -105,7 +105,7 @@ class EventGiveawayTest extends TestCase
             ->assertViewHas('giveawaySelection', '')
             ->assertViewHas('selectedSource', 'information-flier')
             ->assertSee('Prizes must be claimed at the convention.');
-        $attempt = $this->attempt($form);
+        $attempt = $this->registrationAttemptFrom($form);
         $this->post('/registrations', [...$attempt, ...$this->answers()])->assertSessionHasErrors('giveaway_answer');
         $this->post('/registrations', [
             ...$attempt, ...$this->answers(),
@@ -154,7 +154,7 @@ class EventGiveawayTest extends TestCase
         $this->travelTo(CarbonImmutable::parse('2026-11-28 16:00:00', 'UTC'));
         $event = $this->saveEvent('Closing Convention', '2026-11-28', '2026-11-28', true);
         $fresh = $this->get('/')->assertViewHas('giveawaySelection', (string) $event->id);
-        $input = [...$this->attempt($fresh), ...$this->answers(), 'comments' => 'Retain my sample note'];
+        $input = [...$this->registrationAttemptFrom($fresh), ...$this->answers(), 'comments' => 'Retain my sample note'];
         app(SaveEvent::class)->handle($event, $this->eventInput($event->name, '2026-11-28', '2026-11-28', false));
 
         $this->post('/registrations', [
@@ -164,13 +164,13 @@ class EventGiveawayTest extends TestCase
 
         $retry = $this->get('/')->assertOk()->assertSee('Retain my sample note')
             ->assertSee('No, submit without entering')->assertDontSee('Yes, enter the giveaway');
-        $this->assertSame($this->attempt($fresh), $this->attempt($retry));
+        $this->assertSame($this->registrationAttemptFrom($fresh), $this->registrationAttemptFrom($retry));
         $this->post('/registrations', [...$input, 'giveaway_answer' => '0'])->assertStatus(303);
         $this->assertFalse(Registration::sole()->giveaway_answer);
         $this->assertDatabaseEmpty('giveaway_entries');
 
         $newAttempt = $this->get('/')->assertViewHas('giveawayShown', '0');
-        $this->post('/registrations', [...$this->attempt($newAttempt), ...$this->answers()])->assertStatus(303);
+        $this->post('/registrations', [...$this->registrationAttemptFrom($newAttempt), ...$this->answers()])->assertStatus(303);
         $this->assertNull(Registration::latest('id')->firstOrFail()->giveaway_answer);
     }
 
@@ -219,7 +219,7 @@ class EventGiveawayTest extends TestCase
         ]);
     }
 
-    private function attempt(TestResponse $form): array
+    private function registrationAttemptFrom(TestResponse $form): array
     {
         return [
             'submission_attempt_id' => $form->viewData('attemptId'),
