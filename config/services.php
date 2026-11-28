@@ -14,6 +14,16 @@ return [
     |
     */
 
+    'microsoft' => [
+        'client_id' => env('MICROSOFT_CLIENT_ID'),
+        'client_secret' => env('MICROSOFT_CLIENT_SECRET_VALUE'),
+        'redirect' => env('MICROSOFT_REDIRECT_URI'),
+        'post_logout_redirect' => env('MICROSOFT_POST_LOGOUT_REDIRECT_URI'),
+        'tenant' => env('MICROSOFT_TENANT_ID'),
+        'bootstrap_tenant_id' => env('MICROSOFT_BOOTSTRAP_TENANT_ID'),
+        'bootstrap_object_id' => env('MICROSOFT_BOOTSTRAP_OBJECT_ID'),
+    ],
+
     'turnstile' => [
         'site_key' => env('TURNSTILE_SITE_KEY'),
         'secret_key' => env('TURNSTILE_SECRET_KEY'),

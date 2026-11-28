@@ -20,6 +20,12 @@ return [
 
     'driver' => env('SESSION_DRIVER', 'database'),
 
+    // Every web request that saves a session must share the lock with sign-out,
+    // even when the route only reads data. Explicit route timings still apply.
+    'block' => true,
+    'block_lock_seconds' => 30,
+    'block_wait_seconds' => 35,
+
     /*
     |--------------------------------------------------------------------------
     | Session Lifetime

@@ -11,7 +11,9 @@
     "require": {
         "php": "~8.5.0",
         "laravel/framework": "^13.17",
+        "laravel/socialite": "~5.29",
         "laravel/tinker": "^3.0",
+        "socialiteproviders/microsoft": "~4.10.0",
         "tabletopgaymers/tg-ui": "0.1.0"
     },
     "require-dev": {

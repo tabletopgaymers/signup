@@ -8,6 +8,8 @@ Route::get('/', [RegistrationController::class, 'create'])->name('registrations.
 Route::post('/registrations', [RegistrationController::class, 'store'])->name('registrations.store')->block(15, 20);
 Route::view('/registrations/thank-you', 'registrations.thank-you')->name('registrations.thank-you')->block(15, 20);
 
+require __DIR__.'/admin.php';
+
 if (app()->environment('local')) {
     Route::get('/_setup/database', function () {
         abort_unless(app()->environment('local'), 404);

@@ -30,6 +30,12 @@ Signup installs TG UI 0.1.0 from the tracked package in [packages/tg-ui](package
 
 For the local Style Guide, set `TG_UI_GUIDE_ENABLED=true` in the local `.env` and open `/style-guide`. If local config or routes are cached, clear those caches after changing the setting. The Guide defaults to disabled and the package limits it to the local environment.
 
+## Staff access
+
+Open `/admin` to sign in with a Tabletop Gaymers Microsoft tenant member account. Configure the existing single-tenant app's client ID, secret value, tenant ID, and the exact HTTPS callback and signed-out URLs under `/auth/microsoft/callback` and `/signed-out` for the environment. Enable the `acct` optional claim on ID tokens. Set the fixed administrator's approved tenant and object IDs using the `MICROSOFT_BOOTSTRAP_*` variables in the example environment.
+
+Apply the Microsoft identity and manager audit migration to the verified target before using staff access. Sign-in requires a signature-validated Microsoft ID token with the exact client audience, expected tenant and member account status. The application stores the verified tenant and object IDs, mutable profile details and local role state.
+
 ## Focused checks
 
 Run `php vendor/bin/pint --test` and `php artisan test` from an uncached disposable checkout with the SQLite extension. The tests use isolated configuration and a disposable file for the database target check. For a fresh asset check use `npm run build`. The release indicator defaults to LOCAL for `APP_ENV=local` and REMOTE DEV for `APP_ENV=development`. Set `APP_RELEASE_INDICATOR=false` to hide it. When known, provide `APP_RELEASE_BRANCH` and the full `APP_RELEASE_REVISION` before caching config. Production has no indicator by default.
