@@ -1,0 +1,22 @@
+{
+    "name": "tabletopgaymers/tg-ui",
+    "description": "Tabletop Gaymers Blade components, visual framework, and interactive Style Guide.",
+    "type": "library",
+    "license": "MIT",
+    "version": "0.1.0",
+    "require": {
+        "php": "^8.3",
+        "illuminate/support": "^13.0",
+        "illuminate/view": "^13.0"
+    },
+    "autoload": {
+        "psr-4": {
+            "TabletopGaymers\\Ui\\": "src/"
+        }
+    },
+    "extra": {
+        "laravel": {
+            "providers": ["TabletopGaymers\\Ui\\UiServiceProvider"]
+        }
+    }
+}

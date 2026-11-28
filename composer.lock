@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "69bbe558875d7f6c855cca953fe9fc7c",
+    "content-hash": "99c55976751504c7b9822bac80169d73",
     "packages": [
         {
             "name": "brick/math",
@@ -5990,6 +5990,41 @@
             ],
             "time": "2026-11-12T10:29:11+00:00",
             "published-time": "2026-11-25T09:30:09+00:00"
+        },
+        {
+            "name": "tabletopgaymers/tg-ui",
+            "version": "0.1.0",
+            "dist": {
+                "type": "path",
+                "url": "packages/tg-ui",
+                "reference": "a8f261b924d66f6bb41cb9e7b8f7a46c4ba9c37d"
+            },
+            "require": {
+                "illuminate/support": "^13.0",
+                "illuminate/view": "^13.0",
+                "php": "^8.3"
+            },
+            "type": "library",
+            "extra": {
+                "laravel": {
+                    "providers": [
+                        "TabletopGaymers\\Ui\\UiServiceProvider"
+                    ]
+                }
+            },
+            "autoload": {
+                "psr-4": {
+                    "TabletopGaymers\\Ui\\": "src/"
+                }
+            },
+            "license": [
+                "MIT"
+            ],
+            "description": "Tabletop Gaymers Blade components, visual framework, and interactive Style Guide.",
+            "transport-options": {
+                "symlink": false,
+                "relative": true
+            }
         },
         {
             "name": "tijsverkoyen/css-to-inline-styles",

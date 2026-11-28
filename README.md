@@ -24,6 +24,12 @@ Set `TURNSTILE_SITE_KEY` and `TURNSTILE_SECRET_KEY` for the target environment. 
 
 Registration uses Laravel's session lock to serialize submissions and their replays. Keep a server-side session driver and a cache store that supports atomic locks and is shared by all PHP processes serving the app. The starter's file stores work for a single host with shared storage.
 
+## TG UI
+
+Signup installs TG UI 0.1.0 from the tracked package in [packages/tg-ui](packages/tg-ui/README.md). During a normal Composer install, the app discovers the package and publishes its bundled CSS and JavaScript to the ignored public vendor directory. Forge's existing Composer install runs the same hook before activation. The app's Vite build remains separate.
+
+For the local Style Guide, set `TG_UI_GUIDE_ENABLED=true` in the local `.env` and open `/style-guide`. If local config or routes are cached, clear those caches after changing the setting. The Guide defaults to disabled and the package limits it to the local environment.
+
 ## Focused checks
 
 Run `php vendor/bin/pint --test` and `php artisan test` from an uncached disposable checkout with the SQLite extension. The tests use isolated configuration and a disposable file for the database target check. For a fresh asset check use `npm run build`. The release indicator defaults to LOCAL for `APP_ENV=local` and REMOTE DEV for `APP_ENV=development`. Set `APP_RELEASE_INDICATOR=false` to hide it. When known, provide `APP_RELEASE_BRANCH` and the full `APP_RELEASE_REVISION` before caching config. Production has no indicator by default.
