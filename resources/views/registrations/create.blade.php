@@ -1,5 +1,5 @@
 <x-layout title="Register Your Ribbon · Tabletop Gaymers">
-    @if ($turnstileReady)
+    @if (! $turnstileTestMode && $turnstileReady)
         @push('head')
             <script src="https://challenges.cloudflare.com/turnstile/v0/api.js" async defer></script>
         @endpush
@@ -84,15 +84,17 @@
             </div>
         </fieldset>
 
-        <div id="cf-turnstile-response" tabindex="-1">
-            @if ($turnstileReady)
-                <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-size="compact"></div>
-                <noscript><p>Enable JavaScript to complete the security check.</p></noscript>
-            @else
-                <p class="field-error">The security check is temporarily unavailable. Please try again later.</p>
-            @endif
-            @error('cf-turnstile-response') <p class="field-error">{{ $message }}</p> @enderror
-        </div>
-        <button type="submit" @disabled(! $turnstileReady)>Register my ribbon</button>
+        @unless ($turnstileTestMode)
+            <div id="cf-turnstile-response" tabindex="-1">
+                @if ($turnstileReady)
+                    <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-size="compact"></div>
+                    <noscript><p>Enable JavaScript to complete the security check.</p></noscript>
+                @else
+                    <p class="field-error">The security check is temporarily unavailable. Please try again later.</p>
+                @endif
+                @error('cf-turnstile-response') <p class="field-error">{{ $message }}</p> @enderror
+            </div>
+        @endunless
+        <button type="submit" @disabled(! $turnstileTestMode && ! $turnstileReady)>Register my ribbon</button>
     </form>
 </x-layout>

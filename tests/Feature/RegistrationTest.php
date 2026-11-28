@@ -34,6 +34,8 @@ class RegistrationTest extends TestCase
         $form = $this->get('/?source=information-flier');
         $form->assertOk()
             ->assertSee('value="information-flier" selected', escape: false)
+            ->assertSee('turnstile/v0/api.js')
+            ->assertSee('class="cf-turnstile"', escape: false)
             ->assertViewHas('newsletter', true);
 
         $attempt = $this->attemptFrom($form);
@@ -140,9 +142,11 @@ class RegistrationTest extends TestCase
         $keys = config('services.turnstile');
 
         foreach (['site_key', 'secret_key'] as $missingKey) {
-            config(['services.turnstile' => [...$keys, $missingKey => '']]);
+            config(['services.turnstile' => [...$keys, $missingKey => '', 'test_mode' => false]]);
             $form = $this->get('/')->assertOk()
                 ->assertViewHas('turnstileReady', false)
+                ->assertSee('The security check is temporarily unavailable.')
+                ->assertSee('<button type="submit" disabled>', escape: false)
                 ->assertDontSee('turnstile/v0/api.js');
             $attempt = $this->attemptFrom($form);
             $this->post('/registrations', [...$attempt, ...$this->answers()])
@@ -153,6 +157,32 @@ class RegistrationTest extends TestCase
 
         $this->assertDatabaseCount('registrations', 1);
         Http::assertSentCount(1);
+    }
+
+    public function test_turnstile_test_mode_accepts_new_submissions_without_a_challenge(): void
+    {
+        Http::fake([self::SITEVERIFY => Http::response(['success' => false])]);
+        config(['services.turnstile.test_mode' => true]);
+        $answers = $this->answers();
+        unset($answers['cf-turnstile-response']);
+
+        foreach ([true, false] as $hasKeys) {
+            if (! $hasKeys) {
+                config(['services.turnstile.site_key' => null, 'services.turnstile.secret_key' => null]);
+            }
+
+            $form = $this->get('/')->assertOk()
+                ->assertDontSee('turnstile/v0/api.js')
+                ->assertDontSee('class="cf-turnstile"', escape: false)
+                ->assertDontSee('The security check is temporarily unavailable.')
+                ->assertDontSee('<button type="submit" disabled>', escape: false)
+                ->assertSee('Register my ribbon');
+            $this->post('/registrations', [...$this->attemptFrom($form), ...$answers])
+                ->assertStatus(303)->assertRedirectToRoute('registrations.thank-you');
+        }
+
+        $this->assertDatabaseCount('registrations', 2);
+        Http::assertNothingSent();
     }
 
     public function test_attempt_signature_is_bound_to_the_issuing_session(): void

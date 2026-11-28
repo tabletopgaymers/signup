@@ -17,7 +17,7 @@ class SubmitRegistration
     /** Accept an unsaved, validated attempt while the registration route holds the session lock. */
     public function handle(string $attemptId, array $answers): void
     {
-        $this->turnstile->verify($answers['cf-turnstile-response']);
+        $this->turnstile->verify($answers['cf-turnstile-response'] ?? null);
 
         DB::transaction(function () use ($attemptId, $answers): void {
             $answer = isset($answers['giveaway_answer']) ? (bool) $answers['giveaway_answer'] : null;

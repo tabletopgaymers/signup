@@ -48,6 +48,7 @@ class RegistrationController extends Controller
             'sources' => Registration::SOURCES,
             'newsletter' => ! $retry || (bool) $request->old('newsletter'),
             'turnstileReady' => $turnstile->isReady(),
+            'turnstileTestMode' => $turnstile->isTestMode(),
         ], 200, ['Cache-Control' => 'no-store']);
     }
 
