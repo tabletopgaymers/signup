@@ -2,7 +2,9 @@
 
 namespace App\Actions;
 
+use App\Jobs\SyncNewsletterContact;
 use App\Models\Event;
+use App\Models\NewsletterSync;
 use App\Models\Registration;
 use App\Services\TurnstileVerification;
 use Illuminate\Support\Arr;
@@ -15,11 +17,11 @@ class SubmitRegistration
     public function __construct(private TurnstileVerification $turnstile) {}
 
     /** Accept an unsaved, validated attempt while the registration route holds the session lock. */
-    public function handle(string $attemptId, array $answers): void
+    public function handle(string $attemptId, array $answers): Registration
     {
         $this->turnstile->verify($answers['cf-turnstile-response']);
 
-        DB::transaction(function () use ($attemptId, $answers): void {
+        return DB::transaction(function () use ($attemptId, $answers): Registration {
             $answer = isset($answers['giveaway_answer']) ? (bool) $answers['giveaway_answer'] : null;
             $event = null;
             if ($answer === true) {
@@ -59,6 +61,13 @@ class SubmitRegistration
                     'retroactive' => false,
                 ]);
             }
+
+            if ($registration->newsletter && config('services.mailchimp.enabled') === true) {
+                $sync = NewsletterSync::record($registration);
+                DB::afterCommit(fn () => SyncNewsletterContact::enqueueIfDue($sync->id));
+            }
+
+            return $registration;
         }, attempts: 3);
     }
 }

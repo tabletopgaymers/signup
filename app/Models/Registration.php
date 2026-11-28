@@ -84,6 +84,7 @@ class Registration extends Model
     {
         return [
             'newsletter' => 'boolean',
+            'confirmation_requested' => 'boolean',
             'referral_other' => 'boolean',
             'giveaway_answer' => 'boolean',
             'accepted_at' => 'immutable_datetime',
