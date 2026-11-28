@@ -1,0 +1,77 @@
+<?php
+
+namespace App\Http\Controllers;
+
+use App\Actions\SubmitRegistration;
+use App\Http\Requests\StoreRegistrationRequest;
+use App\Models\Registration;
+use App\Services\TurnstileVerification;
+use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Http\RedirectResponse;
+use Illuminate\Http\Request;
+use Illuminate\Http\Response;
+use Illuminate\Support\Facades\Cache;
+use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
+use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
+
+class RegistrationController extends Controller
+{
+    public function create(Request $request, TurnstileVerification $turnstile): Response
+    {
+        $retry = $request->session()->hasOldInput();
+        $previousAttempt = $request->old('submission_attempt_id');
+        $attemptId = $retry && is_string($previousAttempt) && Str::isUuid($previousAttempt)
+            ? $previousAttempt
+            : (string) Str::uuid();
+        $source = $retry ? $request->old('source_key') : $request->query('source');
+
+        return response()->view('registrations.create', [
+            'attemptId' => $attemptId,
+            'attemptSignature' => $this->signAttempt($request, $attemptId),
+            'selectedSource' => is_string($source) && isset(Registration::SOURCES[$source]) ? $source : '',
+            'sources' => Registration::SOURCES,
+            'newsletter' => ! $retry || (bool) $request->old('newsletter'),
+            'turnstileReady' => $turnstile->isReady(),
+        ], 200, ['Cache-Control' => 'no-store']);
+    }
+
+    public function store(Request $request, SubmitRegistration $submit): RedirectResponse
+    {
+        $attemptId = $request->input('submission_attempt_id');
+        $signature = $request->input('submission_attempt_signature');
+
+        abort_unless(is_string($attemptId) && Str::isUuid($attemptId)
+            && is_string($signature) && hash_equals($this->signAttempt($request, $attemptId), $signature), 419);
+
+        if (! Registration::where('submission_attempt_id', $attemptId)->exists()) {
+            $this->throttleNewSubmission($request);
+
+            // Resolve the Form Request only for a new write. A saved POST can be replayed without a fresh token.
+            $submit->handle($attemptId, app(StoreRegistrationRequest::class)->validated());
+        }
+
+        return redirect()->route('registrations.thank-you', status: 303);
+    }
+
+    private function throttleNewSubmission(Request $request): void
+    {
+        $key = 'registrations:submit:'.$request->ip();
+
+        // File-cache increments are read/modify/write operations across sessions.
+        try {
+            Cache::store(config('cache.limiter'))->lock($key.':lock', 5)->block(2, function () use ($key): void {
+                if (RateLimiter::increment($key) > 60) {
+                    throw new TooManyRequestsHttpException(RateLimiter::availableIn($key));
+                }
+            });
+        } catch (LockTimeoutException) {
+            throw new TooManyRequestsHttpException(1);
+        }
+    }
+
+    private function signAttempt(Request $request, string $attemptId): string
+    {
+        return hash_hmac('sha256', $request->session()->token().':'.$attemptId, config('app.key'));
+    }
+}

@@ -1,0 +1,50 @@
+<?php
+
+namespace App\Services;
+
+use Illuminate\Http\Client\ConnectionException;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Validation\ValidationException;
+
+class TurnstileVerification
+{
+    public function isReady(): bool
+    {
+        return filled(config('services.turnstile.site_key'))
+            && filled(config('services.turnstile.secret_key'));
+    }
+
+    public function verify(string $token): void
+    {
+        $result = null;
+
+        if ($this->isReady()) {
+            try {
+                $response = Http::asForm()->connectTimeout(2)->timeout(5)
+                    ->post('https://challenges.cloudflare.com/turnstile/v0/siteverify', [
+                        'secret' => config('services.turnstile.secret_key'),
+                        'response' => $token,
+                    ]);
+                $result = $response->successful() ? $response->json() : null;
+            } catch (ConnectionException) {
+                // The visitor can retry the submission with a fresh challenge.
+            }
+        }
+
+        if (($result['success'] ?? null) === true
+            && (app()->environment('local', 'testing')
+                || ($result['hostname'] ?? '') === parse_url(config('app.url'), PHP_URL_HOST))) {
+            return;
+        }
+
+        $unavailable = ! is_bool($result['success'] ?? null)
+            || in_array('internal-error', (array) ($result['error-codes'] ?? []), true)
+            || in_array('invalid-input-secret', (array) ($result['error-codes'] ?? []), true);
+
+        throw ValidationException::withMessages([
+            'cf-turnstile-response' => $unavailable
+                ? 'The security check is temporarily unavailable. Please try again.'
+                : 'The security check did not pass. Complete the new check and try again.',
+        ])->redirectTo(route('registrations.create'));
+    }
+}

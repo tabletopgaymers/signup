@@ -7,6 +7,7 @@
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $title }}</title>
     @vite('resources/css/app.css')
+    @stack('head')
 </head>
 <body>
     <main class="page">
