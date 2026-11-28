@@ -33,7 +33,7 @@ class SaveEvent
             }
             $event->fill([...$input, 'starts_at' => $window->start, 'ends_at' => $window->end])->save();
 
-            if ($backfill) {
+            if ($backfill && $event->final_draw_id === null) {
                 $this->backfill($event, $editedAt);
             }
 

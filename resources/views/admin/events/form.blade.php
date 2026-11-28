@@ -36,7 +36,7 @@
                 </select>
             </x-tg-ui::app.field>
             <x-tg-ui::app.field name="giveaway_enabled" for="giveaway_enabled" label="Giveaway"
-                help="Enabling the giveaway or moving its start earlier adds eligible existing registrations.">
+                help="Before a final draw, enabling the giveaway or moving its start earlier adds eligible existing registrations.">
                 <select id="giveaway_enabled" name="giveaway_enabled">
                     <option value="0" @selected($fieldValue('giveaway_enabled', (int) $event->giveaway_enabled) === '0')>Disabled</option>
                     <option value="1" @selected($fieldValue('giveaway_enabled', (int) $event->giveaway_enabled) === '1')>Enabled</option>
