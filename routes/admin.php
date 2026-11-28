@@ -2,6 +2,7 @@
 
 use App\Http\Controllers\ConventionManagerController;
 use App\Http\Controllers\EventController;
+use App\Http\Controllers\GiveawayDrawController;
 use App\Http\Controllers\MicrosoftSignInController;
 use App\Http\Controllers\RegistrationBrowseController;
 use App\Models\Event;
@@ -27,6 +28,12 @@ Route::prefix('admin')->name('admin.')->middleware('auth:web')->group(function (
         ->can('export', Registration::class)->name('registrations.export');
     Route::resource('events', EventController::class)->only(['index', 'create', 'store', 'edit', 'update'])
         ->middleware('can:manage,'.Event::class);
+    Route::middleware('can:draw,'.Event::class)->name('draws.')->group(function (): void {
+        Route::get('/draws', [GiveawayDrawController::class, 'events'])->name('events');
+        Route::get('/events/{event}/draws', [GiveawayDrawController::class, 'index'])->name('index');
+        Route::post('/events/{event}/draws/confirm', [GiveawayDrawController::class, 'confirm'])->name('confirm');
+        Route::post('/events/{event}/draws', [GiveawayDrawController::class, 'store'])->name('store');
+    });
     Route::get('/convention-managers', [ConventionManagerController::class, 'index'])
         ->can('manageConventionManagers', User::class)->name('convention-managers.index');
     Route::patch('/convention-managers/{officer}', [ConventionManagerController::class, 'update'])

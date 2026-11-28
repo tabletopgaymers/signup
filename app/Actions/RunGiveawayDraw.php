@@ -1,0 +1,120 @@
+<?php
+
+namespace App\Actions;
+
+use App\Models\Event;
+use App\Models\GiveawayDraw;
+use App\Models\User;
+use Carbon\CarbonInterface;
+use Illuminate\Database\UniqueConstraintViolationException;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Validation\ValidationException;
+use Random\Engine\Secure;
+use Random\Randomizer;
+
+class RunGiveawayDraw
+{
+    /** Bind the confirmed count and kind to this officer and event for idempotent replay. */
+    public static function fingerprint(Event $event, User $officer, string $kind, int $count): string
+    {
+        return hash('sha256', implode(':', [$event->id, $officer->id, $kind, $count]));
+    }
+
+    public function handle(Event $event, User $officer, string $requestId, string $kind, int $count): GiveawayDraw
+    {
+        $fingerprint = self::fingerprint($event, $officer, $kind, $count);
+
+        try {
+            return DB::transaction(function () use ($event, $officer, $requestId, $kind, $count, $fingerprint): GiveawayDraw {
+                // Entry acceptance and event edits must finish before this draw reads any eligibility data.
+                $event = Event::lockForUpdate()->findOrFail($event->id);
+                $saved = GiveawayDraw::where('request_id', $requestId)->first();
+                if ($saved !== null) {
+                    return $this->replay($saved, $fingerprint);
+                }
+
+                if (! in_array($kind, $event->availableDrawKinds(), true)) {
+                    throw ValidationException::withMessages(['kind' => 'That draw is no longer available for this giveaway.']);
+                }
+
+                $drawnAt = now('UTC');
+                $final = $kind === 'supplemental' ? $event->finalDraw : null;
+                $start = $final?->window_starts_at ?? $event->starts_at;
+                $end = $final?->window_ends_at ?? $event->ends_at;
+                $cutoff = $final?->cutoff_at ?? $drawnAt;
+
+                $pool = DB::table('giveaway_entries as entries')
+                    ->join('registrations', 'registrations.id', '=', 'entries.registration_id')
+                    ->where('entries.event_id', $event->id)
+                    ->where('entries.entered_at', '<=', $this->utcValue($cutoff))
+                    ->where('registrations.accepted_at', '>=', $this->utcValue($start))
+                    ->where('registrations.accepted_at', '<', $this->utcValue($end))
+                    ->where('registrations.accepted_at', '<=', $this->utcValue($cutoff));
+
+                // Bound the frozen pool by ID as well as time, including when writes have the same timestamp.
+                $highestEntryId = $final?->highest_entry_id ?? (int) $pool->max('entries.id');
+                // Rank each address only within the eligible entries. Registration ID breaks equal acceptance times.
+                $ranked = $pool->where('entries.id', '<=', $highestEntryId)
+                    ->whereNotExists(DB::table('giveaway_winners as winners')->selectRaw('1')
+                        ->whereColumn('winners.event_id', 'entries.event_id')
+                        ->whereColumn('winners.email_key', 'registrations.email_key'))
+                    ->select('entries.event_id', 'entries.id as entry_id', 'registrations.id as registration_id',
+                        'registrations.email_key', 'registrations.first_name', 'registrations.last_name', 'registrations.email')
+                    ->selectRaw('ROW_NUMBER() OVER (PARTITION BY registrations.email_key ORDER BY registrations.accepted_at DESC, registrations.id DESC) AS email_rank');
+                $candidates = DB::query()->fromSub($ranked, 'ranked')
+                    ->where('email_rank', 1)->get()->all();
+
+                $draw = $event->giveawayDraws()->create([
+                    'event_name' => $event->name,
+                    'officer_id' => $officer->id,
+                    'request_id' => $requestId,
+                    'fingerprint' => $fingerprint,
+                    'kind' => $kind,
+                    'drawn_at' => $drawnAt,
+                    'window_starts_at' => $start,
+                    'window_ends_at' => $end,
+                    'cutoff_at' => $cutoff,
+                    'highest_entry_id' => $highestEntryId,
+                    'requested_count' => $count,
+                    'available_count' => count($candidates),
+                    'outcome' => count($candidates) >= $count ? 'completed' : 'insufficient',
+                ]);
+
+                if ($draw->outcome === 'completed') {
+                    $keys = (new Randomizer(new Secure))->pickArrayKeys($candidates, $count);
+                    foreach ($keys as $key) {
+                        $draw->winners()->create((array) $candidates[$key]);
+                    }
+                    if ($kind === 'final') {
+                        $event->final_draw_id = $draw->id;
+                        $event->save();
+                    }
+                }
+
+                return $draw;
+            }, attempts: 3);
+        } catch (UniqueConstraintViolationException $exception) {
+            // A request ID can also collide across two different event locks. Check after rollback.
+            $saved = GiveawayDraw::where('request_id', $requestId)->first();
+            if ($saved === null) {
+                throw $exception;
+            }
+
+            return $this->replay($saved, $fingerprint);
+        }
+    }
+
+    private function replay(GiveawayDraw $saved, string $fingerprint): GiveawayDraw
+    {
+        if (! hash_equals($saved->fingerprint, $fingerprint)) {
+            throw ValidationException::withMessages(['kind' => 'These inputs changed. Review them to start a new draw request.']);
+        }
+
+        return $saved;
+    }
+
+    private function utcValue(CarbonInterface $instant): string
+    {
+        return $instant->format('Y-m-d H:i:s.u');
+    }
+}

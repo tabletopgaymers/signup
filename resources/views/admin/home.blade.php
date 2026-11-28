@@ -5,6 +5,9 @@
             <p>Review ribbon registrations and download a CSV.</p>
             <x-tg-ui::app.action :href="route('admin.registrations.index')">Browse registrations</x-tg-ui::app.action>
         </x-tg-ui::app.panel>
+        <x-tg-ui::app.panel heading="Giveaway draws">
+            <x-tg-ui::app.action :href="route('admin.draws.events')">Choose an event</x-tg-ui::app.action>
+        </x-tg-ui::app.panel>
         @can('manage', \App\Models\Event::class)
             <x-tg-ui::app.panel heading="Events">
                 <p>Manage convention dates and giveaways.</p>

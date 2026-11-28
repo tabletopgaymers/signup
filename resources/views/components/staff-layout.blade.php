@@ -7,6 +7,7 @@
         $navigation = [
             ['label' => 'Administration', 'href' => route('admin.home'), 'current' => request()->routeIs('admin.home')],
             ['label' => 'Registrations', 'href' => route('admin.registrations.index'), 'current' => request()->routeIs('admin.registrations.*')],
+            ['label' => 'Giveaway draws', 'href' => route('admin.draws.events'), 'current' => request()->routeIs('admin.draws.*')],
         ];
         if ($officer->can('manage', \App\Models\Event::class)) {
             $navigation[] = ['label' => 'Events', 'href' => route('admin.events.index'), 'current' => request()->routeIs('admin.events.*')];
