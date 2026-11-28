@@ -31,6 +31,16 @@ return [
         'secret_key' => env('TURNSTILE_SECRET_KEY'),
     ],
 
+    'mailchimp' => [
+        'enabled' => env('MAILCHIMP_ENABLED', false),
+        'api_key' => env('MAILCHIMP_API_KEY'),
+        'server_prefix' => env('MAILCHIMP_SERVER_PREFIX'),
+        'audience_id' => env('MAILCHIMP_AUDIENCE_ID'),
+        'audience_name' => env('MAILCHIMP_AUDIENCE_NAME'),
+        'first_name_tag' => env('MAILCHIMP_FIRST_NAME_TAG', 'FNAME'),
+        'last_name_tag' => env('MAILCHIMP_LAST_NAME_TAG', 'LNAME'),
+    ],
+
     'postmark' => [
         'key' => env('POSTMARK_API_KEY'),
     ],

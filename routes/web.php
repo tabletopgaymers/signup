@@ -6,7 +6,9 @@ use Illuminate\Support\Facades\Route;
 
 Route::get('/', [RegistrationController::class, 'create'])->name('registrations.create')->block(15, 20);
 Route::post('/registrations', [RegistrationController::class, 'store'])->name('registrations.store')->block(15, 20);
-Route::view('/registrations/thank-you', 'registrations.thank-you')->name('registrations.thank-you')->block(15, 20);
+Route::get('/registrations/thank-you', [RegistrationController::class, 'thankYou'])->name('registrations.thank-you')->block(15, 20);
+Route::get('/registrations/thank-you/newsletter', [RegistrationController::class, 'newsletterReceipt'])
+    ->name('registrations.newsletter-receipt')->block(15, 20);
 
 require __DIR__.'/admin.php';
 

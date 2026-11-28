@@ -8,6 +8,7 @@ use App\Models\Event;
 use App\Models\Registration;
 use App\Services\TurnstileVerification;
 use Illuminate\Contracts\Cache\LockTimeoutException;
+use Illuminate\Http\JsonResponse;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -62,14 +63,63 @@ class RegistrationController extends Controller
             && in_array($giveawayShown, [null, '0', '1'], true)
             && hash_equals($this->signAttempt($request, $attemptId, $giveawayShown), $signature), 419);
 
-        if (! Registration::where('submission_attempt_id', $attemptId)->exists()) {
+        $saved = Registration::where('submission_attempt_id', $attemptId)->first();
+        if ($saved === null) {
             $this->throttleNewSubmission($request);
 
             // Resolve the Form Request only for a new write. A saved POST can be replayed without a fresh token.
-            $submit->handle($attemptId, app(StoreRegistrationRequest::class)->validated());
+            $saved = $submit->handle($attemptId, app(StoreRegistrationRequest::class)->validated());
         }
 
-        return redirect()->route('registrations.thank-you', status: 303);
+        $receipt = [];
+        $now = now()->timestamp;
+        $expires = $saved->accepted_at->timestamp + 1800;
+        if ($saved->newsletter && $expires > $now && config('services.mailchimp.enabled') === true) {
+            // A valid POST already proves the attempt belongs to this session. Keep concurrent tabs
+            // independent and cap both the receipt lifetime and the number stored in the session.
+            $receipts = array_filter($request->session()->get('newsletter_receipts', []), fn (int $expiry) => $expiry > $now);
+            unset($receipts[$attemptId]);
+            $receipts[$attemptId] = $expires;
+            $request->session()->put('newsletter_receipts', array_slice($receipts, -10, preserve_keys: true));
+            $receipt = ['receipt' => $attemptId];
+        }
+
+        return redirect()->route('registrations.thank-you', $receipt, status: 303);
+    }
+
+    public function thankYou(Request $request): Response
+    {
+        $receipt = $this->boundNewsletterReceipt($request);
+
+        return response()->view('registrations.thank-you', [
+            'newsletterReceipt' => $receipt,
+            'showNewsletterConfirmation' => $this->confirmationRequested($receipt),
+        ], headers: ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
+    }
+
+    public function newsletterReceipt(Request $request): JsonResponse
+    {
+        return response()->json([
+            'confirmation_requested' => $this->confirmationRequested($this->boundNewsletterReceipt($request)),
+        ], headers: ['Cache-Control' => 'private, no-store']);
+    }
+
+    /** Only a recent saved registration from this session is eligible for a confirmation receipt. */
+    private function boundNewsletterReceipt(Request $request): ?string
+    {
+        $receipt = $request->query('receipt');
+
+        return config('services.mailchimp.enabled') === true
+            && is_string($receipt) && Str::isUuid($receipt)
+            && ($request->session()->get('newsletter_receipts', [])[$receipt] ?? 0) > now()->timestamp
+                ? $receipt
+                : null;
+    }
+
+    private function confirmationRequested(?string $receipt): bool
+    {
+        return $receipt !== null && Registration::where('submission_attempt_id', $receipt)
+            ->where('confirmation_requested', true)->exists();
     }
 
     private function throttleNewSubmission(Request $request): void

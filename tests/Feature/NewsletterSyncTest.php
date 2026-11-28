@@ -1,0 +1,497 @@
+<?php
+
+namespace Tests\Feature;
+
+use App\Jobs\SyncNewsletterContact;
+use App\Models\Event;
+use App\Models\NewsletterSync;
+use App\Models\Registration;
+use App\Services\MailchimpAudience;
+use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Foundation\Testing\RefreshDatabase;
+use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Bus;
+use Illuminate\Support\Facades\DB;
+use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Queue;
+use Illuminate\Support\Str;
+use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
+use Tests\TestCase;
+
+class NewsletterSyncTest extends TestCase
+{
+    use RefreshDatabase;
+
+    private const HOST = 'https://us1.api.mailchimp.com/3.0';
+
+    private const MEMBERS = self::HOST.'/lists/testid/members';
+
+    private const EMAIL = 'newsletter@example.test';
+
+    private const SITEVERIFY = 'https://challenges.cloudflare.com/turnstile/v0/siteverify';
+
+    protected function setUp(): void
+    {
+        parent::setUp();
+
+        $this->withoutVite()->freezeTime();
+        config([
+            'queue.default' => 'sync',
+            'services.turnstile' => ['site_key' => 'site-test', 'secret_key' => 'secret-test'],
+            'services.mailchimp' => [
+                'enabled' => true, 'api_key' => 'synthetic-key', 'server_prefix' => 'us1',
+                'audience_id' => 'testid', 'audience_name' => 'Newsletter TEST',
+                'first_name_tag' => 'FNAME', 'last_name_tag' => 'LNAME',
+            ],
+        ]);
+        Http::preventStrayRequests();
+        $this->withSession([])->withCookie(config('session.cookie'), session()->getId());
+    }
+
+    public function test_public_acceptance_queues_in_the_database_and_shows_only_the_exact_submission_receipt(): void
+    {
+        Http::fake([
+            self::SITEVERIFY => Http::response(['success' => true]),
+            $this->memberUrl().'*' => Http::sequence()->pushResponse($this->absent())->push($this->member('pending')),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => Http::response($this->member('pending')),
+        ]);
+
+        $receipt = $this->submit();
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertDatabaseCount('registrations', 1);
+        Http::assertSentCount(1);
+        $this->get($this->receiptUrl($receipt))->assertOk()->assertViewHas('showNewsletterConfirmation', false)
+            ->assertSee('Thank you for registering!')->assertHeader('Cache-Control', 'no-store, private');
+        $this->getJson($this->statusUrl($receipt))->assertExactJson(['confirmation_requested' => false]);
+
+        $job = Queue::connection('database')->pop();
+        $this->assertNotNull($job);
+        $job->fire();
+        Http::assertSentCount(4);
+        Http::assertSent(fn (Request $request) => $request->url() === self::MEMBERS && $request->method() === 'POST'
+            && $request->data() === [
+                'email_address' => self::EMAIL, 'status' => 'pending',
+                'merge_fields' => ['FNAME' => 'Avery', 'LNAME' => 'Fixture'],
+            ]);
+
+        $this->getJson($this->statusUrl($receipt))->assertExactJson(['confirmation_requested' => true])
+            ->assertHeader('Cache-Control', 'no-store, private');
+        $this->get($this->receiptUrl($receipt))->assertViewHas('showNewsletterConfirmation', true)
+            ->assertSee('Check your inbox for a Mailchimp email')->assertDontSee(self::EMAIL);
+        $repeat = $this->submit();
+        $this->getJson($this->statusUrl($repeat))->assertExactJson(['confirmation_requested' => false]);
+        $this->getJson($this->statusUrl($receipt))->assertExactJson(['confirmation_requested' => true]);
+        $this->assertDatabaseCount('jobs', 1);
+        Queue::connection('database')->pop()->fire();
+        Http::assertSentCount(6);
+        $this->getJson($this->statusUrl($repeat))->assertExactJson(['confirmation_requested' => false]);
+        $this->assertDatabaseCount('jobs', 0);
+
+        $this->travel(31)->minutes();
+        $this->getJson($this->statusUrl($receipt))->assertExactJson(['confirmation_requested' => false]);
+        $this->travel(-31)->minutes();
+        $this->getJson($this->statusUrl($receipt))->assertExactJson(['confirmation_requested' => true]);
+        session()->invalidate();
+        session()->save();
+        $this->withCookie(config('session.cookie'), session()->getId())
+            ->getJson($this->statusUrl($receipt))->assertExactJson(['confirmation_requested' => false]);
+        $this->get($this->receiptUrl($receipt))->assertViewHas('newsletterReceipt', null);
+    }
+
+    public function test_unchecked_or_disabled_leaves_registration_and_giveaway_intact_without_mailchimp_work(): void
+    {
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true])]);
+        $event = new Event([
+            'name' => 'Fixture', 'start_date' => today('UTC')->toDateString(),
+            'stop_date' => today('UTC')->toDateString(), 'timezone' => 'UTC',
+            'starts_at' => now('UTC')->subHour(), 'ends_at' => now('UTC')->addHour(), 'giveaway_enabled' => true,
+        ]);
+        $event->slug = 'newsletter-fixture';
+        $event->save();
+        $this->submit(false, $event);
+        config(['services.mailchimp.enabled' => false]);
+        $this->submit(true, $event);
+
+        $this->assertDatabaseCount('registrations', 2);
+        $this->assertDatabaseCount('giveaway_entries', 2);
+        $this->assertDatabaseEmpty('newsletter_syncs');
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertSentCount(2);
+    }
+
+    public function test_existing_members_of_all_statuses_settle_without_a_write_or_notice(): void
+    {
+        foreach (['subscribed', 'unsubscribed', 'pending', 'archived', 'cleaned', 'transactional'] as $status) {
+            $email = "{$status}@example.test";
+            $sync = $this->recordWork($email);
+            Http::fake([$this->memberUrl($email).'*' => Http::response($this->member($status, $email))]);
+
+            $this->runJob($sync);
+
+            $this->assertSame('existing', $sync->refresh()->outcome);
+            $this->assertSame('complete', $sync->state);
+            $this->assertFalse($sync->latestRegistration->confirmation_requested);
+            Http::assertSentCount(1);
+            Http::assertSent(fn (Request $request) => $request->method() === 'GET');
+        }
+    }
+
+    public function test_a_later_opt_in_rechecks_completed_work_and_can_create_an_address_mailchimp_removed(): void
+    {
+        $sync = $this->recordWork();
+        Http::fake([
+            $this->memberUrl().'*' => Http::sequence()->push($this->member('pending'))->pushResponse($this->absent()),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => Http::response($this->member('pending')),
+        ]);
+        $this->runJob($sync);
+        $this->assertSame('complete', $sync->refresh()->state);
+        $old = $sync->latestRegistration;
+        $target = $sync->target_key;
+
+        $this->travel(61)->days();
+        $newWork = $this->recordWork(name: 'Later');
+        $this->assertSame($sync->id, $newWork->id);
+        $this->assertSame($target, $newWork->target_key);
+        $this->assertSame('pending', $newWork->state);
+        $this->assertFalse($newWork->latestRegistration->confirmation_requested);
+        $this->runJob($newWork);
+
+        $this->assertSame('confirmation_requested', $newWork->refresh()->outcome);
+        $this->assertTrue($newWork->latestRegistration->confirmation_requested);
+        $this->assertFalse($old->refresh()->confirmation_requested);
+        Http::assertSentCount(4);
+    }
+
+    public function test_wrong_audience_name_and_unverified_member_404_never_create(): void
+    {
+        $sync = $this->recordWork();
+        Http::fake([
+            $this->memberUrl().'*' => $this->absent(),
+            self::HOST.'/lists/testid?*' => Http::response(['id' => 'testid', 'name' => 'Wrong audience']),
+        ]);
+        $this->runJob($sync);
+        $this->assertSame('audience_mismatch', $sync->refresh()->outcome);
+        $this->assertSame('failed', $sync->state);
+        Http::assertSentCount(2);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+
+        $other = $this->recordWork('nojson@example.test');
+        Http::fake([$this->memberUrl('nojson@example.test').'*' => Http::response('unverified 404', 404)]);
+        $this->runJob($other);
+        $this->assertSame('member_lookup', $other->refresh()->outcome);
+        $this->assertSame('failed', $other->state);
+        Http::assertSentCount(1);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+    }
+
+    public function test_duplicate_creation_race_is_confirmed_by_lookup_and_never_gets_the_notice(): void
+    {
+        $sync = $this->recordWork();
+        Http::fake([
+            $this->memberUrl().'*' => Http::sequence()->pushResponse($this->absent())->push($this->member('pending')),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => Http::response(['title' => 'Member Exists'], 400),
+        ]);
+        $this->runJob($sync);
+
+        $this->assertSame('existing', $sync->refresh()->outcome);
+        $this->assertFalse($sync->latestRegistration->confirmation_requested);
+        Http::assertSentCount(4);
+    }
+
+    public function test_unrelated_validation_failure_is_held_and_local_registration_survives(): void
+    {
+        $sync = $this->recordWork();
+        Http::fake([
+            $this->memberUrl().'*' => $this->absent(),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => Http::response(['title' => 'Validation Error'], 400),
+        ]);
+        $this->runJob($sync);
+        $this->assertSame('failed', $sync->refresh()->state);
+        $this->assertSame(400, $sync->http_status);
+        $this->assertDatabaseCount('registrations', 1);
+        $this->runJob($sync);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
+    }
+
+    public function test_ambiguous_create_is_reconciled_without_retrying_or_claiming_an_email_for_that_submission(): void
+    {
+        $sync = $this->recordWork();
+        Http::fake([
+            $this->memberUrl().'*' => Http::sequence()->pushResponse($this->absent())->push($this->member('pending')),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => Http::failedConnection('synthetic timeout'),
+        ]);
+        $this->runJob($sync);
+        $this->assertSame('pending', $sync->refresh()->state);
+        $this->assertFalse($sync->latestRegistration->confirmation_requested);
+        $this->travel(31)->seconds();
+        $this->runJob($sync);
+
+        $this->assertSame('existing', $sync->refresh()->outcome);
+        $this->assertFalse($sync->latestRegistration->confirmation_requested);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
+    }
+
+    public function test_a_live_claim_blocks_a_second_worker_and_the_latest_registration_before_create_gets_the_notice(): void
+    {
+        $sync = $this->recordWork();
+        $first = $sync->latestRegistration;
+        $new = null;
+        Http::fake([
+            $this->memberUrl().'*' => function () use ($sync, &$new) {
+                $this->runJob($sync);
+                $new = $this->recordWork(name: 'Newest')->latestRegistration;
+
+                return $this->absent();
+            },
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => Http::response($this->member('pending')),
+        ]);
+        $this->runJob($sync);
+
+        $this->assertSame(1, $sync->refresh()->attempts);
+        $this->assertSame($new->id, $sync->handled_registration_id);
+        $this->assertFalse($first->refresh()->confirmation_requested);
+        $this->assertTrue($new->refresh()->confirmation_requested);
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request['merge_fields']['FNAME'] === 'Newest');
+        Http::assertSentCount(3);
+    }
+
+    public function test_a_registration_arriving_during_create_does_not_inherit_the_receipt(): void
+    {
+        $sync = $this->recordWork();
+        $first = $sync->latestRegistration;
+        Http::fake([
+            $this->memberUrl().'*' => $this->absent(),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => function () {
+                $this->recordWork(name: 'Later');
+
+                return Http::response($this->member('pending'));
+            },
+        ]);
+        $this->runJob($sync);
+
+        $this->assertSame('complete', $sync->refresh()->state);
+        $this->assertSame($first->id, $sync->handled_registration_id);
+        $this->assertTrue($first->refresh()->confirmation_requested);
+        $this->assertFalse($sync->latestRegistration->confirmation_requested);
+        $this->runJob($sync);
+        Http::assertSentCount(3);
+    }
+
+    public function test_dispatch_outage_and_expired_claim_are_recovered(): void
+    {
+        Http::fake([
+            self::SITEVERIFY => Http::response(['success' => true]),
+            $this->memberUrl().'*' => Http::response($this->member('pending')),
+        ]);
+        Bus::partialMock()->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('synthetic queue outage'));
+        $this->submit();
+        $sync = NewsletterSync::sole();
+        $this->assertDatabaseEmpty('jobs');
+        $firstDispatch = $sync->dispatch_after;
+        Bus::fake([SyncNewsletterContact::class]);
+        $this->artisan('newsletter:recover')->assertSuccessful();
+        Bus::assertNothingDispatched();
+        $this->travel(121)->seconds();
+        $this->artisan('newsletter:recover')->assertSuccessful();
+        Bus::assertDispatchedTimes(SyncNewsletterContact::class, 1);
+        $this->assertGreaterThan($firstDispatch, $sync->refresh()->dispatch_after);
+
+        $sync->forceFill([
+            'claim_token' => (string) Str::uuid(), 'claim_until' => now('UTC')->subSecond(), 'attempts' => 1,
+        ])->save();
+        $this->runJob($sync);
+        $this->assertSame('existing', $sync->refresh()->outcome);
+        $this->assertFalse($sync->latestRegistration->confirmation_requested);
+    }
+
+    public function test_lookup_rate_limit_is_bounded_and_honors_retry_after(): void
+    {
+        $sync = $this->recordWork();
+        Http::fake([$this->memberUrl().'*' => Http::response([], 429, ['Retry-After' => '90'])]);
+        $this->runJob($sync);
+        $this->assertEquals(now('UTC')->addSeconds(90), $sync->refresh()->next_attempt_at);
+        $this->travel(89)->seconds();
+        $this->runJob($sync);
+        Http::assertSentCount(1);
+        foreach (range(1, 3) as $unused) {
+            $this->travel(601)->seconds();
+            $this->runJob($sync);
+        }
+
+        $this->assertSame('failed', $sync->refresh()->state);
+        $this->assertSame(4, $sync->attempts);
+        Http::assertSentCount(4);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+    }
+
+    public function test_fresh_consent_uses_the_new_configured_audience_without_retargeting_old_work(): void
+    {
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true])]);
+        $old = $this->recordWork();
+        $oldTarget = $old->target_key;
+        config(['services.mailchimp.audience_id' => 'other', 'services.mailchimp.audience_name' => 'Other Test']);
+        $this->runJob($old);
+        $this->assertSame('target_changed', $old->refresh()->outcome);
+        $this->artisan('newsletter:recover', ['--retry' => (string) $old->id])->assertFailed();
+        Http::assertNothingSent();
+
+        $receipt = $this->submit();
+        $new = NewsletterSync::whereKeyNot($old->id)->sole();
+        $this->assertNotSame($oldTarget, $new->target_key);
+        $this->assertSame($new->email_key, $old->email_key);
+        $this->assertSame($receipt, $new->latestRegistration->submission_attempt_id);
+        $newMembers = self::HOST.'/lists/other/members';
+        Http::fake([
+            $newMembers.'/'.md5(self::EMAIL).'*' => $this->absent(),
+            self::HOST.'/lists/other?*' => Http::response(['id' => 'other', 'name' => 'Other Test']),
+            $newMembers => Http::response(array_replace($this->member('pending'), ['list_id' => 'other'])),
+        ]);
+        $this->runJob($new);
+        $this->assertSame('confirmation_requested', $new->refresh()->outcome);
+        $this->assertTrue($new->latestRegistration->confirmation_requested);
+        $this->assertFalse($old->latestRegistration->confirmation_requested);
+        Http::assertSentCount(3);
+        Http::assertSent(fn (Request $request) => $request->method() === 'POST' && $request->url() === $newMembers);
+
+        config(['services.mailchimp.audience_id' => 'testid', 'services.mailchimp.audience_name' => 'Newsletter TEST']);
+        Http::fake([$this->memberUrl().'*' => Http::response($this->member('archived'))]);
+        $this->artisan('newsletter:recover', ['--retry' => (string) $old->id])->assertSuccessful();
+        $this->runJob($old);
+        $this->assertSame($oldTarget, $old->refresh()->target_key);
+        $this->assertSame('existing', $old->outcome);
+        Http::assertSentCount(1);
+        Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+    }
+
+    public function test_missing_target_coalesces_without_moving_work_to_a_configured_audience(): void
+    {
+        Http::fake();
+        config(['services.mailchimp.audience_id' => null]);
+        $first = $this->recordWork();
+        $second = $this->recordWork();
+        $this->assertSame($first->id, $second->id);
+        $this->assertNotSame($first->latest_registration_id, $second->latest_registration_id);
+        $this->assertNotNull($second->target_key);
+        $this->assertSame('configuration', $second->outcome);
+        $this->assertSame('failed', $second->state);
+        $this->assertNull($second->next_attempt_at);
+
+        config(['services.mailchimp.audience_id' => 'testid']);
+        $this->artisan('newsletter:recover', ['--retry' => (string) $second->id])->assertFailed();
+        $this->assertNotSame($second->id, $this->recordWork()->id);
+        Http::assertNothingSent();
+    }
+
+    #[DataProvider('finalCreateReadbacks')]
+    public function test_final_create_timeout_has_one_lookup_only_reconciliation(int $status, string $state, string $outcome): void
+    {
+        $sync = $this->recordWork();
+        $sync->forceFill(['attempts' => NewsletterSync::MAX_ATTEMPTS - 1])->save();
+        $readback = match ($status) {
+            200 => Http::response($this->member('pending')),
+            404 => $this->absent(),
+            503 => Http::response([], 503),
+        };
+        Http::fake([
+            $this->memberUrl().'*' => Http::sequence()->pushResponse($this->absent())->pushResponse($readback),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => Http::failedConnection('synthetic final create timeout'),
+        ]);
+
+        $this->runJob($sync);
+        $this->assertSame('pending', $sync->refresh()->state);
+        $this->assertSame(NewsletterSync::MAX_ATTEMPTS, $sync->attempts);
+        $this->assertEquals(now('UTC')->addSeconds(30), $sync->next_attempt_at);
+        $this->assertFalse($sync->latestRegistration->confirmation_requested);
+        $this->travel(31)->seconds();
+        $this->runJob($sync);
+
+        $this->assertSame($state, $sync->refresh()->state);
+        $this->assertSame($outcome, $sync->outcome);
+        $this->assertSame(NewsletterSync::MAX_ATTEMPTS + 1, $sync->attempts);
+        $this->assertFalse($sync->latestRegistration->confirmation_requested);
+        $this->assertNull($sync->next_attempt_at);
+        $this->artisan('newsletter:recover', ['--retry' => (string) $sync->id])->assertFailed();
+        $this->travel(1)->day();
+        $this->runJob($sync);
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
+        Http::assertSentCount(4);
+    }
+
+    public static function finalCreateReadbacks(): array
+    {
+        return [
+            'create landed' => [200, 'complete', 'existing'],
+            'member absent' => [404, 'failed', 'reconciliation_absent'],
+            'lookup unavailable' => [503, 'failed', 'reconciliation_failed'],
+        ];
+    }
+
+    private function submit(bool $newsletter = true, ?Event $event = null): string
+    {
+        $form = $this->get('/')->assertOk();
+        $receipt = $form->viewData('attemptId');
+        $response = $this->post('/registrations', [
+            'submission_attempt_id' => $receipt,
+            'submission_attempt_signature' => $form->viewData('attemptSignature'),
+            'giveaway_shown' => $form->viewData('giveawayShown'),
+            'first_name' => 'Avery', 'last_name' => 'Fixture', 'email' => self::EMAIL, 'email_confirmation' => self::EMAIL,
+            'cf-turnstile-response' => 'synthetic', 'newsletter' => $newsletter ? '1' : '0',
+            'giveaway_answer' => $event ? '1' : null, 'selected_event_id' => $event ? (string) $event->id : null,
+        ])->assertStatus(303);
+        $response->assertRedirect($newsletter && config('services.mailchimp.enabled') ? $this->receiptUrl($receipt) : route('registrations.thank-you'));
+
+        return $receipt;
+    }
+
+    private function recordWork(string $email = self::EMAIL, string $name = 'Avery'): NewsletterSync
+    {
+        return DB::transaction(fn () => NewsletterSync::record(Registration::create([
+            'submission_attempt_id' => (string) Str::uuid(), 'accepted_at' => now('UTC'),
+            'first_name' => $name, 'last_name' => 'Fixture', 'email' => $email, 'email_key' => $email, 'newsletter' => true,
+        ])));
+    }
+
+    private function runJob(NewsletterSync $sync): void
+    {
+        (new SyncNewsletterContact($sync->id))->handle(app(MailchimpAudience::class));
+    }
+
+    private function memberUrl(string $email = self::EMAIL): string
+    {
+        return self::MEMBERS.'/'.md5($email);
+    }
+
+    private function member(string $status, string $email = self::EMAIL): array
+    {
+        return ['id' => md5($email), 'list_id' => 'testid', 'email_address' => $email, 'status' => $status];
+    }
+
+    private function absent(): PromiseInterface
+    {
+        return Http::response(['status' => 404, 'title' => 'Resource Not Found'], 404);
+    }
+
+    private function audience(): PromiseInterface
+    {
+        return Http::response(['id' => 'testid', 'name' => 'Newsletter TEST']);
+    }
+
+    private function receiptUrl(string $receipt): string
+    {
+        return route('registrations.thank-you', compact('receipt'));
+    }
+
+    private function statusUrl(string $receipt): string
+    {
+        return route('registrations.newsletter-receipt', compact('receipt'));
+    }
+}
