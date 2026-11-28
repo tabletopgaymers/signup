@@ -76,12 +76,13 @@ class MicrosoftSignInController extends Controller
 
     public function logout(Request $request): RedirectResponse
     {
+        $isTestUser = $request->user('web')->isMicrosoftTestUser();
         Auth::guard('web')->logout();
         $request->session()->invalidate();
         $request->session()->regenerateToken();
 
         $returnTo = config('services.microsoft.post_logout_redirect');
-        if ($this->isConfigured() && is_string($returnTo) && $returnTo === route('signed-out')) {
+        if (! $isTestUser && $this->isConfigured() && is_string($returnTo) && $returnTo === route('signed-out')) {
             return redirect()->away($this->provider()->getLogoutUrl($returnTo));
         }
 

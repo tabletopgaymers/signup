@@ -4,13 +4,19 @@ use App\Http\Controllers\ConventionManagerController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\GiveawayDrawController;
 use App\Http\Controllers\MicrosoftSignInController;
+use App\Http\Controllers\MicrosoftTestSignInController;
 use App\Http\Controllers\RegistrationBrowseController;
+use App\Http\Middleware\RequireMicrosoftTestMode;
 use App\Models\Event;
 use App\Models\Registration;
 use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/sign-in', [MicrosoftSignInController::class, 'show'])->name('login');
+Route::middleware(RequireMicrosoftTestMode::class)->group(function (): void {
+    Route::get('/mstest', [MicrosoftTestSignInController::class, 'show'])->name('microsoft-test.show');
+    Route::post('/mstest', [MicrosoftTestSignInController::class, 'store'])->block(15, 20)->name('microsoft-test.store');
+});
 Route::get('/auth/microsoft/redirect', [MicrosoftSignInController::class, 'redirect'])
     ->middleware('throttle:30,1')->block(20, 25)->name('microsoft.redirect');
 Route::get('/auth/microsoft/callback', [MicrosoftSignInController::class, 'callback'])

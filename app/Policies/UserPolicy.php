@@ -16,6 +16,7 @@ class UserPolicy
         return $this->manageConventionManagers($actor)
             && ! $actor->is($target)
             && $target->isOfficer()
+            && (! $actor->isMicrosoftTestUser() || $target->isMicrosoftTestUser())
             && ! $target->isFixedAdministrator();
     }
 }
