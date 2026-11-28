@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\Event;
 use App\Models\Registration;
+use App\Services\TurnstileVerification;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
 use Illuminate\Support\Str;
@@ -21,7 +22,7 @@ class StoreRegistrationRequest extends FormRequest
         }
     }
 
-    public function rules(): array
+    public function rules(TurnstileVerification $turnstile): array
     {
         $emailRules = [
             'bail', 'required', 'string', 'email:rfc',
@@ -49,7 +50,7 @@ class StoreRegistrationRequest extends FormRequest
             'comments' => ['nullable', 'string', 'max:2000'],
             'giveaway_answer' => ['exclude_unless:giveaway_shown,1', 'required', 'boolean'],
             'selected_event_id' => ['exclude_unless:giveaway_shown,1', 'exclude_unless:giveaway_answer,1', 'required', 'integer', 'min:1'],
-            'cf-turnstile-response' => ['required', 'string', 'max:2048'],
+            'cf-turnstile-response' => $turnstile->isTestMode() ? ['exclude'] : ['required', 'string', 'max:2048'],
         ];
     }
 

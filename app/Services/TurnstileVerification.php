@@ -8,17 +8,27 @@ use Illuminate\Validation\ValidationException;
 
 class TurnstileVerification
 {
+    /** Test mode skips the challenge across rendering, validation, and verification. */
+    public function isTestMode(): bool
+    {
+        return config('services.turnstile.test_mode') === true;
+    }
+
     public function isReady(): bool
     {
         return filled(config('services.turnstile.site_key'))
             && filled(config('services.turnstile.secret_key'));
     }
 
-    public function verify(string $token): void
+    public function verify(?string $token): void
     {
+        if ($this->isTestMode()) {
+            return;
+        }
+
         $result = null;
 
-        if ($this->isReady()) {
+        if ($token !== null && $this->isReady()) {
             try {
                 $response = Http::asForm()->connectTimeout(2)->timeout(5)
                     ->post('https://challenges.cloudflare.com/turnstile/v0/siteverify', [
