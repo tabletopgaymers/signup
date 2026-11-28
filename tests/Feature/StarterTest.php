@@ -10,6 +10,7 @@ class StarterTest extends TestCase
 {
     public function test_home_and_health_are_available(): void
     {
+        $this->artisan('migrate')->assertSuccessful();
         $this->withoutVite();
         $this->get('/')->assertOk()->assertSee('Register Your Ribbon');
         $this->get('/up')->assertOk();

@@ -24,6 +24,7 @@
         @csrf
         <input type="hidden" name="submission_attempt_id" value="{{ $attemptId }}">
         <input type="hidden" name="submission_attempt_signature" value="{{ $attemptSignature }}">
+        <input type="hidden" name="giveaway_shown" value="{{ $giveawayShown }}">
 
         <div class="name-fields">
             <x-registrations.text-field name="first_name" label="First name" autocomplete="given-name" :maxlength="100" required />
@@ -41,6 +42,10 @@
             @error('newsletter') <p class="field-error" id="newsletter-error">{{ $message }}</p> @enderror
         </div>
 
+        @if ($giveawayShown === '1')
+            <x-registrations.giveaway :events="$openGiveaways" :selection="$giveawaySelection" />
+        @endif
+
         <fieldset>
             <legend>Optional questions</legend>
 
@@ -49,7 +54,10 @@
                 <select id="referral" name="referral"
                         @error('referral') aria-invalid="true" aria-describedby="referral-error" @enderror>
                     <option value="">Select an answer</option>
-                    <option value="other" @selected(old('referral') === 'other')>Other</option>
+                    @foreach ($events as $event)
+                        <option value="{{ $event->id }}" @selected((string) $event->id === $referral)>{{ $event->name }}</option>
+                    @endforeach
+                    <option value="other" @selected($referral === 'other')>Other</option>
                 </select>
                 @error('referral') <p class="field-error" id="referral-error">{{ $message }}</p> @enderror
                 <x-registrations.text-field name="referral_other_detail" label="If you selected Other, where did you hear about us?" :maxlength="200" />

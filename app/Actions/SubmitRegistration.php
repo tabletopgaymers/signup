@@ -2,10 +2,13 @@
 
 namespace App\Actions;
 
+use App\Models\Event;
 use App\Models\Registration;
 use App\Services\TurnstileVerification;
 use Illuminate\Support\Arr;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 
 class SubmitRegistration
 {
@@ -16,16 +19,46 @@ class SubmitRegistration
     {
         $this->turnstile->verify($answers['cf-turnstile-response']);
 
-        Registration::create([
-            ...Arr::only($answers, [
-                'first_name', 'last_name', 'email', 'source_key',
-                'source_other_detail', 'referral_other_detail', 'comments',
-            ]),
-            'submission_attempt_id' => $attemptId,
-            'email_key' => Str::lower($answers['email']),
-            'newsletter' => (bool) ($answers['newsletter'] ?? false),
-            'referral_other' => ($answers['referral'] ?? null) === 'other' ? true : null,
-            'accepted_at' => now('UTC'),
-        ]);
+        DB::transaction(function () use ($attemptId, $answers): void {
+            $answer = isset($answers['giveaway_answer']) ? (bool) $answers['giveaway_answer'] : null;
+            $event = null;
+            if ($answer === true) {
+                $event = Event::lockForUpdate()->find($answers['selected_event_id']);
+            } else {
+                // Give an omitted answer an acceptance time that is ordered with calendar edits and backfill.
+                DB::table('event_calendar')->where('id', 1)->lockForUpdate()->sole();
+            }
+
+            $acceptedAt = now('UTC');
+            if ($answer === true && ! $event?->acceptsEntriesAt($acceptedAt)) {
+                throw ValidationException::withMessages([
+                    'selected_event_id' => 'That giveaway is no longer available. Choose an open giveaway or select No to submit without entering.',
+                ])->redirectTo(route('registrations.create'));
+            }
+
+            $referral = $answers['referral'] ?? null;
+            $registration = Registration::create([
+                ...Arr::only($answers, [
+                    'first_name', 'last_name', 'email', 'source_key',
+                    'source_other_detail', 'referral_other_detail', 'comments',
+                ]),
+                'submission_attempt_id' => $attemptId,
+                'email_key' => Str::lower($answers['email']),
+                'newsletter' => (bool) ($answers['newsletter'] ?? false),
+                'referral_other' => $referral === 'other' ? true : null,
+                'referral_event_id' => $referral !== 'other' ? $referral : null,
+                'selected_event_id' => $event?->id,
+                'giveaway_answer' => $answer,
+                'accepted_at' => $acceptedAt,
+            ]);
+
+            if ($event !== null) {
+                $registration->giveawayEntries()->create([
+                    'event_id' => $event->id,
+                    'entered_at' => $acceptedAt,
+                    'retroactive' => false,
+                ]);
+            }
+        }, attempts: 3);
     }
 }

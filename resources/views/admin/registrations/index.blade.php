@@ -34,6 +34,8 @@
                                     @if ($registration->referral_other_detail)
                                         <br>{{ $registration->referral_other_detail }}
                                     @endif
+                                @else
+                                    {{ $registration->referral_event_name }}
                                 @endif
                             </td>
                             <td>

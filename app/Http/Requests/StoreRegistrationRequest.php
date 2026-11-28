@@ -2,6 +2,7 @@
 
 namespace App\Http\Requests;
 
+use App\Models\Event;
 use App\Models\Registration;
 use Closure;
 use Illuminate\Foundation\Http\FormRequest;
@@ -12,6 +13,13 @@ use Illuminate\Validation\Validator;
 class StoreRegistrationRequest extends FormRequest
 {
     protected $redirectRoute = 'registrations.create';
+
+    protected function prepareForValidation(): void
+    {
+        if ($this->input('source_key') === 'talked-with-volunteer') {
+            $this->merge(['source_key' => Registration::currentSourceKey($this->input('source_key'))]);
+        }
+    }
 
     public function rules(): array
     {
@@ -30,11 +38,17 @@ class StoreRegistrationRequest extends FormRequest
             'email' => $emailRules,
             'email_confirmation' => $emailRules,
             'newsletter' => ['sometimes', 'boolean'],
-            'referral' => ['nullable', 'string', Rule::in(['other'])],
+            'referral' => ['bail', 'nullable', 'string', function (string $attribute, string $value, Closure $fail): void {
+                if ($value !== 'other' && (! ctype_digit($value) || ! Event::whereKey($value)->exists())) {
+                    $fail('Choose a convention from the list or select Other.');
+                }
+            }],
             'referral_other_detail' => ['exclude_unless:referral,other', 'nullable', 'string', 'max:200'],
             'source_key' => ['nullable', 'string', Rule::in(array_keys(Registration::SOURCES))],
             'source_other_detail' => ['exclude_unless:source_key,other', 'nullable', 'string', 'max:200'],
             'comments' => ['nullable', 'string', 'max:2000'],
+            'giveaway_answer' => ['exclude_unless:giveaway_shown,1', 'required', 'boolean'],
+            'selected_event_id' => ['exclude_unless:giveaway_shown,1', 'exclude_unless:giveaway_answer,1', 'required', 'integer', 'min:1'],
             'cf-turnstile-response' => ['required', 'string', 'max:2048'],
         ];
     }
@@ -57,6 +71,8 @@ class StoreRegistrationRequest extends FormRequest
     public function messages(): array
     {
         return [
+            'giveaway_answer.required' => 'Choose whether to enter the giveaway.',
+            'selected_event_id.required' => 'Choose an open giveaway.',
             'cf-turnstile-response.required' => 'Complete the security check and try again.',
             'cf-turnstile-response.*' => 'Start a fresh security check and try again.',
         ];
