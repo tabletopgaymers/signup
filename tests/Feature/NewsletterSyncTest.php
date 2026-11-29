@@ -12,6 +12,7 @@ use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
@@ -341,31 +342,174 @@ class NewsletterSyncTest extends TestCase
         $this->travel(121)->seconds();
         $this->artisan('newsletter:recover')->assertSuccessful();
         $this->assertDatabaseCount('jobs', 1);
-        $this->assertGreaterThan($firstDispatch, $sync->refresh()->dispatch_after);
+        $this->assertNotNull($sync->refresh()->queue_token);
 
         Queue::connection('database')->pop()->fire();
         $this->assertSame('existing', $sync->refresh()->outcome);
         $this->assertFalse($sync->latestRegistration->confirmation_requested);
     }
 
-    public function test_lookup_rate_limit_is_bounded_and_honors_retry_after(): void
+    public function test_database_queue_releases_with_escalating_delays_and_honors_retry_after(): void
     {
+        $this->travelTo(now()->startOfSecond());
         $sync = $this->recordWork();
-        Http::fake([$this->memberUrl().'*' => Http::response([], 429, ['Retry-After' => '90'])]);
-        $this->runJob($sync);
-        $this->assertEquals(now('UTC')->addSeconds(90), $sync->refresh()->next_attempt_at);
-        $this->travel(89)->seconds();
-        $this->runJob($sync);
-        Http::assertSentCount(1);
-        foreach (range(1, 3) as $unused) {
-            $this->travel(601)->seconds();
-            $this->runJob($sync);
+        SyncNewsletterContact::enqueueIfDue($sync->id);
+        $queue = Queue::connection('database');
+        Http::fake([$this->memberUrl().'*' => Http::sequence()
+            ->push([], 429)->push([], 429, ['Retry-After' => '86401'])
+            ->whenEmpty(Http::response([], 429))]);
+        $uuid = null;
+        foreach ([15, 86401, 60, 120, 240, 480, 900] as $index => $delay) {
+            $job = $queue->pop();
+            $this->assertNotNull($job);
+            $uuid ??= $job->uuid();
+            $this->assertSame($uuid, $job->uuid());
+            $job->fire();
+            $this->assertTrue($job->isReleased());
+            $this->assertDatabaseCount('jobs', 1);
+            $this->assertSame($index + 1, $sync->refresh()->attempts);
+            $this->assertEquals(now('UTC')->addSeconds($delay), $sync->next_attempt_at);
+            $this->assertDatabaseHas('jobs', ['available_at' => now()->timestamp + $delay, 'reserved_at' => null]);
+            $this->travel($delay - 1)->seconds();
+            $this->assertNull($queue->pop());
+            $this->travel(1)->second();
+            if ($delay === 900) {
+                $this->artisan('newsletter:recover')->assertSuccessful();
+                $this->assertDatabaseCount('jobs', 1);
+            }
         }
+        $queue->pop()->fire();
 
         $this->assertSame('failed', $sync->refresh()->state);
-        $this->assertSame(4, $sync->attempts);
-        Http::assertSentCount(4);
+        $this->assertSame(8, $sync->attempts);
+        $this->assertNull($sync->queue_token);
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertSentCount(8);
         Http::assertNotSent(fn (Request $request) => $request->method() === 'POST');
+
+        $held = $this->recordWork('long-delay@example.test');
+        SyncNewsletterContact::enqueueIfDue($held->id);
+        Http::fake([$this->memberUrl('long-delay@example.test').'*' => Http::response([], 429, [
+            'Retry-After' => '9999999999999999999999',
+        ])]);
+        $queue->pop()->fire();
+        $this->assertSame('failed', $held->refresh()->state);
+        $this->assertSame(NewsletterSync::RETRY_AFTER_OUT_OF_RANGE, $held->outcome);
+        $this->assertNull($held->next_attempt_at);
+        $this->artisan('newsletter:recover', ['--retry' => (string) $held->id])->assertFailed();
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertSentCount(1);
+    }
+
+    public function test_early_database_redelivery_defers_an_interrupted_claim_without_spending_an_attempt(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        config(['queue.connections.database.retry_after' => 90]);
+        $sync = $this->recordWork();
+        SyncNewsletterContact::enqueueIfDue($sync->id);
+        $queue = Queue::connection('database');
+        $original = $queue->pop();
+        $this->assertNotNull($original);
+        $deadline = now('UTC')->addSeconds(120);
+        $sync->forceFill(['claim_token' => (string) Str::uuid(), 'claim_until' => $deadline, 'attempts' => 1])->save();
+        Http::fake([$this->memberUrl().'*' => Http::response($this->member('pending'))]);
+
+        $this->travel(90)->seconds();
+        $redelivery = $queue->pop();
+        $this->assertSame($original->getJobId(), $redelivery->getJobId());
+        $redelivery->fire();
+        $this->assertTrue($redelivery->isReleased());
+        $this->assertSame(1, $sync->refresh()->attempts);
+        $this->assertDatabaseHas('jobs', ['available_at' => $deadline->timestamp, 'reserved_at' => null, 'attempts' => 2]);
+        Http::assertNothingSent();
+
+        $this->travel(30)->seconds();
+        $this->artisan('newsletter:recover')->assertSuccessful();
+        $this->assertDatabaseCount('jobs', 1);
+        $queue->pop()->fire();
+        $this->assertSame('existing', $sync->refresh()->outcome);
+        $this->assertSame(2, $sync->attempts);
+        $this->assertFalse($sync->latestRegistration->confirmation_requested);
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertSentCount(1);
+    }
+
+    public function test_database_release_failure_preserves_the_reservation_and_the_durable_claim(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $sync = $this->recordWork();
+        SyncNewsletterContact::enqueueIfDue($sync->id);
+        $job = Queue::connection('database')->pop();
+        $this->assertNotNull($job);
+        Http::fake([$this->memberUrl().'*' => Http::response([], 429)]);
+
+        DB::unprepared("CREATE TEMP TRIGGER reject_newsletter_release BEFORE INSERT ON jobs BEGIN SELECT RAISE(ABORT, 'synthetic queue release outage'); END");
+        try {
+            $job->fire();
+            $this->fail('The job finished despite a failed release insert.');
+        } catch (QueryException $error) {
+            $this->assertStringContainsString('synthetic queue release outage', $error->getMessage());
+        } finally {
+            DB::unprepared('DROP TRIGGER reject_newsletter_release');
+        }
+
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertDatabaseHas('jobs', ['id' => $job->getJobId(), 'reserved_at' => now()->timestamp]);
+        $this->assertSame('pending', $sync->refresh()->state);
+        $this->assertNotNull($sync->queue_token);
+        $this->assertNotNull($sync->claim_token);
+        $this->assertSame(1, $sync->attempts);
+        $this->assertNull($sync->http_status);
+        Http::assertSentCount(1);
+    }
+
+    public function test_legacy_database_job_is_replaced_with_a_delay_capable_owned_job(): void
+    {
+        $sync = $this->recordWork();
+        $legacy = new SyncNewsletterContact($sync->id);
+        $legacy->tries = 1;
+        Bus::dispatch($legacy);
+        $queue = Queue::connection('database');
+        $job = $queue->pop();
+        $this->assertSame(1, $job->maxTries());
+        $this->assertStringNotContainsString('queueToken', $job->payload()['data']['command']);
+        Http::fake([$this->memberUrl().'*' => Http::response($this->member('subscribed'))]);
+        $job->fire();
+        Http::assertNothingSent();
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertNotNull($sync->refresh()->queue_token);
+        $replacement = $queue->pop();
+        $this->assertGreaterThan(8, $replacement->maxTries());
+        $replacement->fire();
+        $this->assertSame('existing', $sync->refresh()->outcome);
+        $this->assertSame(1, $sync->attempts);
+        $this->assertDatabaseEmpty('jobs');
+    }
+
+    public function test_disabled_mailchimp_skips_dispatch_and_relinquishes_a_consumed_job(): void
+    {
+        $sync = $this->recordWork();
+        Http::fake([$this->memberUrl().'*' => Http::response($this->member('subscribed'))]);
+        config(['services.mailchimp.enabled' => false]);
+        SyncNewsletterContact::enqueueIfDue($sync->id);
+        $this->assertDatabaseEmpty('jobs');
+
+        config(['services.mailchimp.enabled' => true]);
+        SyncNewsletterContact::enqueueIfDue($sync->id);
+        $this->assertNotNull($sync->refresh()->queue_token);
+        config(['services.mailchimp.enabled' => false]);
+        Queue::connection('database')->pop()->fire();
+        $this->assertDatabaseEmpty('jobs');
+        $this->assertNull($sync->refresh()->queue_token);
+        $this->assertSame('pending', $sync->state);
+        $this->assertSame(0, $sync->attempts);
+        Http::assertNothingSent();
+
+        config(['services.mailchimp.enabled' => true]);
+        $this->artisan('newsletter:recover')->assertSuccessful();
+        Queue::connection('database')->pop()->fire();
+        $this->assertSame('existing', $sync->refresh()->outcome);
+        Http::assertSentCount(1);
     }
 
     public function test_fresh_consent_uses_the_new_configured_audience_without_retargeting_old_work(): void
@@ -390,7 +534,7 @@ class NewsletterSyncTest extends TestCase
             self::HOST.'/lists/other?*' => Http::response(['id' => 'other', 'name' => 'Other Test']),
             $newMembers => Http::response(array_replace($this->member('pending'), ['list_id' => 'other'])),
         ]);
-        $this->runJob($new);
+        Queue::connection('database')->pop()->fire();
         $this->assertSame('confirmation_requested', $new->refresh()->outcome);
         $this->assertTrue($new->latestRegistration->confirmation_requested);
         $this->assertFalse($old->latestRegistration->confirmation_requested);
@@ -400,7 +544,7 @@ class NewsletterSyncTest extends TestCase
         config(['services.mailchimp.audience_id' => 'testid', 'services.mailchimp.audience_name' => 'Newsletter TEST']);
         Http::fake([$this->memberUrl().'*' => Http::response($this->member('archived'))]);
         $this->artisan('newsletter:recover', ['--retry' => (string) $old->id])->assertSuccessful();
-        $this->runJob($old);
+        Queue::connection('database')->pop()->fire();
         $this->assertSame($oldTarget, $old->refresh()->target_key);
         $this->assertSame('existing', $old->outcome);
         Http::assertSentCount(1);
@@ -429,8 +573,11 @@ class NewsletterSyncTest extends TestCase
     #[DataProvider('finalCreateReadbacks')]
     public function test_final_create_timeout_has_one_lookup_only_reconciliation(int $status, string $state, string $outcome): void
     {
+        $this->travelTo(now()->startOfSecond());
         $sync = $this->recordWork();
         $sync->forceFill(['attempts' => NewsletterSync::MAX_ATTEMPTS - 1])->save();
+        SyncNewsletterContact::enqueueIfDue($sync->id);
+        $queue = Queue::connection('database');
         $readback = match ($status) {
             200 => Http::response($this->member('pending')),
             404 => $this->absent(),
@@ -442,13 +589,15 @@ class NewsletterSyncTest extends TestCase
             self::MEMBERS => Http::failedConnection('synthetic final create timeout'),
         ]);
 
-        $this->runJob($sync);
+        $job = $queue->pop();
+        $job->fire();
+        $this->assertTrue($job->isReleased());
         $this->assertSame('pending', $sync->refresh()->state);
         $this->assertSame(NewsletterSync::MAX_ATTEMPTS, $sync->attempts);
         $this->assertEquals(now('UTC')->addSeconds(30), $sync->next_attempt_at);
         $this->assertFalse($sync->latestRegistration->confirmation_requested);
         $this->travel(31)->seconds();
-        $this->runJob($sync);
+        $queue->pop()->fire();
 
         $this->assertSame($state, $sync->refresh()->state);
         $this->assertSame($outcome, $sync->outcome);
@@ -457,7 +606,7 @@ class NewsletterSyncTest extends TestCase
         $this->assertNull($sync->next_attempt_at);
         $this->artisan('newsletter:recover', ['--retry' => (string) $sync->id])->assertFailed();
         $this->travel(1)->day();
-        $this->runJob($sync);
+        $this->assertNull($queue->pop());
         $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
         Http::assertSentCount(4);
     }

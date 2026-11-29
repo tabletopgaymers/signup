@@ -11,7 +11,9 @@ use Illuminate\Database\Eloquent\Relations\BelongsTo;
 
 class NewsletterSync extends Model
 {
-    public const MAX_ATTEMPTS = 4;
+    public const MAX_ATTEMPTS = 8;
+
+    public const RETRY_AFTER_OUT_OF_RANGE = 'retry_after_out_of_range';
 
     // This key cannot be a target hash. Missing configuration retains consent for follow-up only.
     private const UNCONFIGURED_TARGET = 'unconfigured';
@@ -80,7 +82,8 @@ class NewsletterSync extends Model
     #[Scope]
     protected function dispatchable(Builder $query, CarbonInterface $now): void
     {
-        $query->due($now)->where(fn (Builder $dispatch) => $dispatch->whereNull('dispatch_after')
+        // Queue-owned work already has a durable reservation or delayed job, even if the worker is paused.
+        $query->due($now)->whereNull('queue_token')->where(fn (Builder $dispatch) => $dispatch->whereNull('dispatch_after')
             ->orWhere('dispatch_after', '<=', $now->format('Y-m-d H:i:s.u')));
     }
 }

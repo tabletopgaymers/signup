@@ -5,10 +5,12 @@ namespace App\Jobs;
 use App\Models\NewsletterSync;
 use App\Models\Registration;
 use App\Services\MailchimpAudience;
+use Carbon\CarbonInterface;
 use Illuminate\Contracts\Queue\ShouldQueue;
 use Illuminate\Database\Connection;
 use Illuminate\Foundation\Queue\Queueable;
 use Illuminate\Queue\DatabaseQueue;
+use Illuminate\Queue\Jobs\DatabaseJob;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
@@ -21,16 +23,23 @@ class SyncNewsletterContact implements ShouldQueue
 {
     use Queueable;
 
-    private const BACKOFF = [30, 120, 600];
+    private const BACKOFF = [15, 30, 60, 120, 240, 480, 900];
 
     private const LEASE_SECONDS = 120;
 
+    private const MAX_QUEUE_TIMESTAMP = 4294967295;
+
     public int $timeout = 25;
 
-    public int $tries = 1;
+    // Reservations and deferrals are transport attempts. Only the durable claim spends the provider budget.
+    public int $tries = 48;
 
-    public function __construct(public int $syncId)
+    // Legacy jobs are unserialized without the constructor or this field.
+    public ?string $queueToken = null;
+
+    public function __construct(public int $syncId, ?string $queueToken = null)
     {
+        $this->queueToken = $queueToken;
         $this->onConnection('database');
     }
 
@@ -47,19 +56,10 @@ class SyncNewsletterContact implements ShouldQueue
             return;
         }
 
-        $queue = Queue::connection('database');
-        if (! $queue instanceof DatabaseQueue || $queue->getDatabase() !== $connection) {
-            throw new LogicException('Newsletter work and its queue must use the same database connection.');
-        }
-
-        $sync->dispatch_after = $now->addSeconds(self::LEASE_SECONDS);
-        $sync->save();
-
-        // The database worker sees this job only when the transaction commits.
-        Bus::dispatch((new self($syncId))->beforeCommit());
+        self::enqueueOwned($sync, $connection, $now);
     }
 
-    /** The scheduler makes due retries and expired worker claims eligible for the queue again. */
+    /** The scheduler adopts due work from before queue ownership or after terminal transport failure. */
     public static function enqueueIfDue(int $syncId): void
     {
         if (config('services.mailchimp.enabled') !== true) {
@@ -77,6 +77,8 @@ class SyncNewsletterContact implements ShouldQueue
     public function handle(MailchimpAudience $audience): void
     {
         if (config('services.mailchimp.enabled') !== true) {
+            $this->relinquishQueue();
+
             return;
         }
 
@@ -97,10 +99,13 @@ class SyncNewsletterContact implements ShouldQueue
             if (! $lookupOnly && $result['outcome'] === 'absent') {
                 // An opted-in submission may arrive while lookup is running. Use the latest
                 // registration at the last claim check before the create request.
-                $registration = $this->currentRegistration($claim->claim_token);
-                if ($registration === null) {
+                $latest = $this->currentRegistration($claim->claim_token);
+                if ($latest === null) {
+                    DB::transaction(fn () => $this->deferPending(), attempts: 3);
+
                     return;
                 }
+                $registration = $latest;
                 $creating = true;
                 $result = $audience->createPending($registration);
             }
@@ -118,9 +123,26 @@ class SyncNewsletterContact implements ShouldQueue
     private function claim(): ?NewsletterSync
     {
         return DB::transaction(function (): ?NewsletterSync {
-            $now = now('UTC');
-            $sync = NewsletterSync::due($now)->lockForUpdate()->find($this->syncId);
+            $sync = NewsletterSync::where('state', 'pending')->lockForUpdate()->find($this->syncId);
             if ($sync === null) {
+                return null;
+            }
+            $readyAt = $this->readyAt($sync);
+            if ($this->job instanceof DatabaseJob && $this->queueToken === null) {
+                // Old payloads have their original one-try limit. Replace them atomically before processing.
+                if ($sync->queue_token === null) {
+                    self::enqueueOwned($sync, $sync->getConnection(), $readyAt);
+                }
+                $this->job->delete();
+
+                return null;
+            }
+            if ($sync->queue_token !== $this->queueToken) {
+                return null;
+            }
+            if ($readyAt > now('UTC')) {
+                $this->releaseOwned($sync, $readyAt);
+
                 return null;
             }
             if ($sync->attempts > NewsletterSync::MAX_ATTEMPTS) {
@@ -128,6 +150,7 @@ class SyncNewsletterContact implements ShouldQueue
                 $sync->outcome = 'retry_exhausted';
                 $sync->http_status = null;
                 $sync->next_attempt_at = $sync->dispatch_after = $sync->claim_until = $sync->claim_token = null;
+                $sync->queue_token = null;
                 $sync->save();
                 Log::warning('Newsletter sync requires follow-up.', ['sync_id' => $this->syncId, 'outcome' => 'retry_exhausted']);
 
@@ -166,10 +189,24 @@ class SyncNewsletterContact implements ShouldQueue
         DB::transaction(function () use ($token, $registration, $result): void {
             $sync = $this->lockedClaim($token);
             if ($sync === null) {
+                $this->deferPending();
+
                 return;
             }
 
             $outcome = $result['outcome'];
+            $now = now('UTC')->toImmutable();
+            $delay = match (true) {
+                // The last POST may have landed. The next claim may only read the exact member once.
+                $sync->attempts === NewsletterSync::MAX_ATTEMPTS && ($result['ambiguous_create'] ?? false) => max(30, $result['retry'] ?? 0),
+                isset($result['retry']) && $sync->attempts < NewsletterSync::MAX_ATTEMPTS => max(self::BACKOFF[$sync->attempts - 1], $result['retry']),
+                default => null,
+            };
+            // jobs.available_at is an unsigned 32-bit timestamp. Hold impossible delays before doing date arithmetic.
+            if ($delay !== null && $delay > self::MAX_QUEUE_TIMESTAMP - $now->ceilSecond()->timestamp) {
+                $outcome = NewsletterSync::RETRY_AFTER_OUT_OF_RANGE;
+                $delay = null;
+            }
             $sync->claim_token = $sync->claim_until = $sync->dispatch_after = $sync->next_attempt_at = null;
             $sync->handled_registration_id = $registration->id;
             $sync->outcome = $outcome;
@@ -180,12 +217,8 @@ class SyncNewsletterContact implements ShouldQueue
                     $registration->confirmation_requested = true;
                     $registration->save();
                 }
-            } elseif ($sync->attempts === NewsletterSync::MAX_ATTEMPTS && ($result['ambiguous_create'] ?? false)) {
-                // The last POST may have landed. The next claim may only read the exact member once.
-                $sync->next_attempt_at = now('UTC')->addSeconds(max(30, $result['retry'] ?? 0));
-            } elseif (isset($result['retry']) && $sync->attempts < NewsletterSync::MAX_ATTEMPTS) {
-                $delay = max(self::BACKOFF[$sync->attempts - 1], $result['retry']);
-                $sync->next_attempt_at = now('UTC')->addSeconds($delay);
+            } elseif ($delay !== null) {
+                $sync->next_attempt_at = $now->addSeconds($delay);
             } else {
                 $sync->state = 'failed';
                 Log::warning('Newsletter sync requires follow-up.', [
@@ -195,7 +228,73 @@ class SyncNewsletterContact implements ShouldQueue
                     'request_id' => $result['request_id'] ?? null,
                 ]);
             }
+            if ($sync->state !== 'pending') {
+                $sync->queue_token = null;
+            }
             $sync->save();
+            if ($sync->next_attempt_at !== null) {
+                $this->releaseOwned($sync, $sync->next_attempt_at);
+            }
         }, attempts: 3);
+    }
+
+    private static function enqueueOwned(NewsletterSync $sync, Connection $connection, CarbonInterface $readyAt): void
+    {
+        self::requireDatabaseQueue($connection);
+        $sync->queue_token = (string) Str::uuid();
+        $sync->dispatch_after = null;
+        $sync->save();
+
+        // The queue row and ownership become visible together, including initial registration writes.
+        $job = (new self($sync->id, $sync->queue_token))->beforeCommit();
+        if ($readyAt > now('UTC')) {
+            $job->delay($readyAt->avoidMutation()->ceilSecond());
+        }
+        Bus::dispatch($job);
+    }
+
+    private function readyAt(NewsletterSync $sync): CarbonInterface
+    {
+        return max($sync->next_attempt_at, $sync->claim_until, now('UTC')->toImmutable());
+    }
+
+    private function deferPending(): void
+    {
+        $sync = NewsletterSync::where('state', 'pending')->where('queue_token', $this->queueToken)
+            ->lockForUpdate()->find($this->syncId);
+        if ($sync !== null) {
+            $this->releaseOwned($sync, $this->readyAt($sync));
+        }
+    }
+
+    private function releaseOwned(NewsletterSync $sync, CarbonInterface $readyAt): void
+    {
+        if ($this->job instanceof DatabaseJob) {
+            self::requireDatabaseQueue($sync->getConnection());
+            // DatabaseJob replaces the reservation inside this same transaction.
+            $this->release($readyAt->avoidMutation()->ceilSecond());
+        }
+    }
+
+    private static function requireDatabaseQueue(Connection $connection): void
+    {
+        $queue = Queue::connection('database');
+        if (! $queue instanceof DatabaseQueue || $queue->getDatabase() !== $connection) {
+            throw new LogicException('Newsletter work and its queue must use the same database connection.');
+        }
+    }
+
+    /** Let the scheduler replace a job whose transport budget was exhausted, preserving durable attempts. */
+    public function failed(): void
+    {
+        $this->relinquishQueue();
+    }
+
+    private function relinquishQueue(): void
+    {
+        if ($this->queueToken !== null) {
+            NewsletterSync::where('queue_token', $this->queueToken)->whereKey($this->syncId)
+                ->update(['queue_token' => null, 'dispatch_after' => null]);
+        }
     }
 }

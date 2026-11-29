@@ -139,10 +139,7 @@ class MailchimpAudience
         $retryAfter = trim((string) $response?->header('Retry-After'));
         if ($status === null || $response->successful() || $status >= 500 || $status === 429
             || ($status === 403 && $retryAfter !== '' && $response->body() === '')) {
-            $delay = ctype_digit($retryAfter) ? (int) $retryAfter : max(0, (int) strtotime($retryAfter) - now()->timestamp);
-            if ($delay <= 86400) {
-                $result['retry'] = $delay;
-            }
+            $result['retry'] = ctype_digit($retryAfter) ? (int) $retryAfter : max(0, (int) strtotime($retryAfter) - now()->timestamp);
         }
         $requestId = $response?->header('X-Request-Id');
         if (is_string($requestId) && Str::isUuid($requestId)) {
