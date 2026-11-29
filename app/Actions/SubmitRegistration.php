@@ -64,7 +64,7 @@ class SubmitRegistration
 
             if ($registration->newsletter && config('services.mailchimp.enabled') === true) {
                 $sync = NewsletterSync::record($registration);
-                DB::afterCommit(fn () => SyncNewsletterContact::enqueueIfDue($sync->id));
+                SyncNewsletterContact::enqueueInTransaction($sync->id, $registration->getConnection());
             }
 
             return $registration;

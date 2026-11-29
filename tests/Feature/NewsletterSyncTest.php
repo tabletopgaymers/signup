@@ -2,21 +2,21 @@
 
 namespace Tests\Feature;
 
+use App\Actions\SubmitRegistration;
 use App\Jobs\SyncNewsletterContact;
 use App\Models\Event;
 use App\Models\NewsletterSync;
 use App\Models\Registration;
 use App\Services\MailchimpAudience;
 use GuzzleHttp\Promise\PromiseInterface;
+use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
-use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
-use RuntimeException;
 use Tests\TestCase;
 
 class NewsletterSyncTest extends TestCase
@@ -285,29 +285,65 @@ class NewsletterSyncTest extends TestCase
         Http::assertSentCount(3);
     }
 
-    public function test_dispatch_outage_and_expired_claim_are_recovered(): void
+    public function test_queue_insert_failure_rolls_back_all_registration_writes_and_allows_a_retry(): void
     {
-        Http::fake([
-            self::SITEVERIFY => Http::response(['success' => true]),
-            $this->memberUrl().'*' => Http::response($this->member('pending')),
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true])]);
+        config(['queue.connections.database.after_commit' => true]);
+        $event = new Event([
+            'name' => 'Fixture', 'start_date' => today('UTC')->toDateString(),
+            'stop_date' => today('UTC')->toDateString(), 'timezone' => 'UTC',
+            'starts_at' => now('UTC')->subHour(), 'ends_at' => now('UTC')->addHour(),
+            'giveaway_enabled' => true,
         ]);
-        Bus::partialMock()->shouldReceive('dispatch')->once()->andThrow(new RuntimeException('synthetic queue outage'));
-        $this->submit();
-        $sync = NewsletterSync::sole();
-        $this->assertDatabaseEmpty('jobs');
-        $firstDispatch = $sync->dispatch_after;
-        Bus::fake([SyncNewsletterContact::class]);
+        $event->slug = 'atomic-newsletter-fixture';
+        $event->save();
+        $attemptId = (string) Str::uuid();
+        $answers = [
+            'first_name' => 'Robert', 'last_name' => 'Fixture', 'email' => self::EMAIL,
+            'giveaway_answer' => true, 'selected_event_id' => $event->id,
+            'newsletter' => true, 'cf-turnstile-response' => 'test-token',
+        ];
+
+        DB::unprepared("CREATE TEMP TRIGGER reject_newsletter_job BEFORE INSERT ON jobs BEGIN SELECT RAISE(ABORT, 'synthetic queue outage'); END");
+        try {
+            app(SubmitRegistration::class)->handle($attemptId, $answers);
+            $this->fail('The registration accepted a failed queue insert.');
+        } catch (QueryException $error) {
+            $this->assertStringContainsString('synthetic queue outage', $error->getMessage());
+        } finally {
+            DB::unprepared('DROP TRIGGER reject_newsletter_job');
+        }
+
+        foreach (['registrations', 'giveaway_entries', 'newsletter_syncs', 'jobs'] as $table) {
+            $this->assertDatabaseEmpty($table);
+        }
+
+        app(SubmitRegistration::class)->handle($attemptId, $answers);
+        foreach (['registrations', 'giveaway_entries', 'newsletter_syncs', 'jobs'] as $table) {
+            $this->assertDatabaseCount($table, 1);
+        }
+
+        Http::assertSentCount(2);
+    }
+
+    public function test_scheduler_recovers_an_expired_worker_claim(): void
+    {
+        Http::fake([$this->memberUrl().'*' => Http::response($this->member('pending'))]);
+        $sync = $this->recordWork();
+        $firstDispatch = now('UTC')->addSeconds(120);
+        $sync->forceFill([
+            'claim_token' => (string) Str::uuid(), 'claim_until' => $firstDispatch, 'attempts' => 1,
+            'dispatch_after' => $firstDispatch,
+        ])->save();
+
         $this->artisan('newsletter:recover')->assertSuccessful();
-        Bus::assertNothingDispatched();
+        $this->assertDatabaseEmpty('jobs');
         $this->travel(121)->seconds();
         $this->artisan('newsletter:recover')->assertSuccessful();
-        Bus::assertDispatchedTimes(SyncNewsletterContact::class, 1);
+        $this->assertDatabaseCount('jobs', 1);
         $this->assertGreaterThan($firstDispatch, $sync->refresh()->dispatch_after);
 
-        $sync->forceFill([
-            'claim_token' => (string) Str::uuid(), 'claim_until' => now('UTC')->subSecond(), 'attempts' => 1,
-        ])->save();
-        $this->runJob($sync);
+        Queue::connection('database')->pop()->fire();
         $this->assertSame('existing', $sync->refresh()->outcome);
         $this->assertFalse($sync->latestRegistration->confirmation_requested);
     }

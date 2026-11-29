@@ -6,11 +6,15 @@ use App\Models\NewsletterSync;
 use App\Models\Registration;
 use App\Services\MailchimpAudience;
 use Illuminate\Contracts\Queue\ShouldQueue;
+use Illuminate\Database\Connection;
 use Illuminate\Foundation\Queue\Queueable;
+use Illuminate\Queue\DatabaseQueue;
 use Illuminate\Support\Facades\Bus;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Log;
+use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use LogicException;
 use Throwable;
 
 class SyncNewsletterContact implements ShouldQueue
@@ -30,7 +34,32 @@ class SyncNewsletterContact implements ShouldQueue
         $this->onConnection('database');
     }
 
-    /** Reserve a short dispatch window. The scheduler retries even if this process dies before queue insertion. */
+    /** Insert due work on the caller's open transaction, keeping the lease and queue row together. */
+    public static function enqueueInTransaction(int $syncId, Connection $connection): void
+    {
+        if ($connection->transactionLevel() === 0) {
+            throw new LogicException('Newsletter queue insertion requires an open transaction.');
+        }
+
+        $now = now('UTC');
+        $sync = NewsletterSync::on($connection->getName())->dispatchable($now)->lockForUpdate()->find($syncId);
+        if ($sync === null) {
+            return;
+        }
+
+        $queue = Queue::connection('database');
+        if (! $queue instanceof DatabaseQueue || $queue->getDatabase() !== $connection) {
+            throw new LogicException('Newsletter work and its queue must use the same database connection.');
+        }
+
+        $sync->dispatch_after = $now->addSeconds(self::LEASE_SECONDS);
+        $sync->save();
+
+        // The database worker sees this job only when the transaction commits.
+        Bus::dispatch((new self($syncId))->beforeCommit());
+    }
+
+    /** The scheduler makes due retries and expired worker claims eligible for the queue again. */
     public static function enqueueIfDue(int $syncId): void
     {
         if (config('services.mailchimp.enabled') !== true) {
@@ -38,22 +67,8 @@ class SyncNewsletterContact implements ShouldQueue
         }
 
         try {
-            $reserved = DB::transaction(function () use ($syncId): bool {
-                $now = now('UTC');
-                $sync = NewsletterSync::dispatchable($now)->lockForUpdate()->find($syncId);
-                if ($sync === null) {
-                    return false;
-                }
-
-                $sync->dispatch_after = now('UTC')->addSeconds(self::LEASE_SECONDS);
-                $sync->save();
-
-                return true;
-            }, attempts: 3);
-
-            if ($reserved) {
-                Bus::dispatch(new self($syncId));
-            }
+            $connection = DB::connection();
+            $connection->transaction(fn () => self::enqueueInTransaction($syncId, $connection), attempts: 3);
         } catch (Throwable) {
             Log::warning('Newsletter dispatch will be recovered.', ['sync_id' => $syncId]);
         }
