@@ -13,10 +13,26 @@ class WinnerMail
     public static function enabled(): bool
     {
         return match (config('winner-mail.transport')) {
-            'smtp' => app()->environment('local'),
+            'smtp' => self::usesSmtpCapture(),
             'graph' => true,
             default => false,
         };
+    }
+
+    /** Herd is local; the named Mailpit server also captures messages from remote Dev. */
+    private static function usesSmtpCapture(): bool
+    {
+        $smtp = config('mail.mailers.smtp');
+        $localCapture = app()->environment('local')
+            && in_array($smtp['host'], ['127.0.0.1', 'localhost', '::1'], true);
+        $mailpitCapture = app()->environment('local', 'development')
+            && $smtp['host'] === 'smtp-testmail.tabletopgaymers.org'
+            && $smtp['scheme'] === 'smtps'
+            && (string) $smtp['port'] === '1025'
+            && filled($smtp['username'])
+            && filled($smtp['password']);
+
+        return blank($smtp['url']) && ($localCapture || $mailpitCapture);
     }
 
     public function send(string $recipient, string $subject, string $html, MicrosoftGraphMail $graph): array
@@ -27,15 +43,8 @@ class WinnerMail
 
         $smtp = config('mail.mailers.smtp');
         $from = config('mail.from.address');
-        $localCapture = in_array($smtp['host'], ['127.0.0.1', 'localhost', '::1'], true);
-        // The hosted test inbox is the only remote endpoint allowed for local winner mail.
-        $mailpitCapture = $smtp['host'] === 'smtp-testmail.tabletopgaymers.org'
-            && $smtp['scheme'] === 'smtps'
-            && (string) $smtp['port'] === '1025';
-        if (! self::enabled()
-            || config('winner-mail.transport') !== 'smtp'
-            || (! $localCapture && ! $mailpitCapture)
-            || filled($smtp['url'])
+        if (config('winner-mail.transport') !== 'smtp'
+            || ! self::usesSmtpCapture()
             || ! filter_var($from, FILTER_VALIDATE_EMAIL)) {
             return ['outcome' => 'failed'];
         }

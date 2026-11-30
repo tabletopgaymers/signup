@@ -1,8 +1,8 @@
 <?php
 
 return [
-    // Herd already selects its local SMTP capture with MAIL_MAILER=smtp.
-    'transport' => env('WINNER_MAIL_TRANSPORT', env('APP_ENV') === 'local' && env('MAIL_MAILER') === 'smtp' ? 'smtp' : 'disabled'),
+    // WinnerMail validates the SMTP capture endpoint before enabling notifications.
+    'transport' => env('WINNER_MAIL_TRANSPORT', in_array(env('APP_ENV'), ['local', 'development'], true) && env('MAIL_MAILER') === 'smtp' ? 'smtp' : 'disabled'),
     'queue' => env('WINNER_MAIL_QUEUE', 'winner-notifications'),
     'graph' => [
         'mailbox' => env('WINNER_GRAPH_MAILBOX'),
