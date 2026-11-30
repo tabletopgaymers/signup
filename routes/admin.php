@@ -6,6 +6,8 @@ use App\Http\Controllers\GiveawayDrawController;
 use App\Http\Controllers\MicrosoftSignInController;
 use App\Http\Controllers\MicrosoftTestSignInController;
 use App\Http\Controllers\RegistrationBrowseController;
+use App\Http\Controllers\WinnerMessageTemplateController;
+use App\Http\Controllers\WinnerNotificationController;
 use App\Http\Middleware\MicrosoftTestSession;
 use App\Http\Middleware\RequireMicrosoftTestMode;
 use App\Models\Event;
@@ -40,7 +42,16 @@ Route::prefix('admin')->name('admin.')->middleware('auth:web')->group(function (
         Route::get('/events/{event}/draws', [GiveawayDrawController::class, 'index'])->name('index');
         Route::post('/events/{event}/draws/confirm', [GiveawayDrawController::class, 'confirm'])->name('confirm');
         Route::post('/events/{event}/draws', [GiveawayDrawController::class, 'store'])->name('store');
+        Route::get('/events/{event}/draws/{draw}', [WinnerNotificationController::class, 'show'])->name('status');
+        Route::get('/events/{event}/draws/{draw}/pickup', [WinnerNotificationController::class, 'print'])->name('print');
+        Route::get('/events/{event}/draws/{draw}/pickup.csv', [WinnerNotificationController::class, 'export'])->name('export');
+        Route::get('/events/{event}/draws/{draw}/winners/{winner}/follow-up', [WinnerNotificationController::class, 'editFollowUp'])->name('follow-up.edit');
+        Route::post('/events/{event}/draws/{draw}/winners/{winner}/follow-up', [WinnerNotificationController::class, 'storeFollowUp'])->name('follow-up.store');
     });
+    Route::get('/winner-message', [WinnerMessageTemplateController::class, 'edit'])
+        ->can('manage', Event::class)->name('winner-message.edit');
+    Route::put('/winner-message', [WinnerMessageTemplateController::class, 'update'])
+        ->can('manage', Event::class)->name('winner-message.update');
     Route::get('/convention-managers', [ConventionManagerController::class, 'index'])
         ->can('manageConventionManagers', User::class)->name('convention-managers.index');
     Route::patch('/convention-managers/{officer}', [ConventionManagerController::class, 'update'])

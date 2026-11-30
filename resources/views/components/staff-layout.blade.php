@@ -10,6 +10,7 @@
             ['label' => 'Giveaway draws', 'href' => route('admin.draws.events'), 'current' => request()->routeIs('admin.draws.*')],
         ];
         if ($officer->can('manage', \App\Models\Event::class)) {
+            $navigation[] = ['label' => 'Winner message', 'href' => route('admin.winner-message.edit'), 'current' => request()->routeIs('admin.winner-message.*')];
             $navigation[] = ['label' => 'Events', 'href' => route('admin.events.index'), 'current' => request()->routeIs('admin.events.*')];
         }
         if ($officer->can('manageConventionManagers', \App\Models\User::class)) {

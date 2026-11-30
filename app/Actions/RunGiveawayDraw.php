@@ -5,6 +5,7 @@ namespace App\Actions;
 use App\Models\Event;
 use App\Models\GiveawayDraw;
 use App\Models\User;
+use App\Services\WinnerMail;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -14,18 +15,23 @@ use Random\Randomizer;
 
 class RunGiveawayDraw
 {
-    /** Bind the confirmed count and kind to this officer and event for idempotent replay. */
-    public static function fingerprint(Event $event, User $officer, string $kind, int $count): string
+    /** Bind the confirmed inputs to this officer and event for idempotent replay. */
+    public static function fingerprint(Event $event, User $officer, string $kind, int $count, ?array $message = null): string
     {
-        return hash('sha256', implode(':', [$event->id, $officer->id, $kind, $count]));
+        $inputs = [$event->id, $officer->id, $kind, $count];
+        if ($message !== null) {
+            $inputs[] = hash('sha256', strlen($message['subject']).':'.$message['subject'].$message['html']);
+        }
+
+        return hash('sha256', implode(':', $inputs));
     }
 
-    public function handle(Event $event, User $officer, string $requestId, string $kind, int $count): GiveawayDraw
+    public function handle(Event $event, User $officer, string $requestId, string $kind, int $count, ?array $message = null): GiveawayDraw
     {
-        $fingerprint = self::fingerprint($event, $officer, $kind, $count);
+        $fingerprint = self::fingerprint($event, $officer, $kind, $count, $message);
 
         try {
-            return DB::transaction(function () use ($event, $officer, $requestId, $kind, $count, $fingerprint): GiveawayDraw {
+            return DB::transaction(function () use ($event, $officer, $requestId, $kind, $count, $message, $fingerprint): GiveawayDraw {
                 // Entry acceptance and event edits must finish before this draw reads any eligibility data.
                 $event = Event::lockForUpdate()->findOrFail($event->id);
                 $saved = GiveawayDraw::where('request_id', $requestId)->first();
@@ -35,6 +41,10 @@ class RunGiveawayDraw
 
                 if (! in_array($kind, $event->availableDrawKinds(), true)) {
                     throw ValidationException::withMessages(['kind' => 'That draw is no longer available for this giveaway.']);
+                }
+
+                if (WinnerMail::enabled() !== ($message !== null)) {
+                    throw ValidationException::withMessages(['kind' => 'The notification settings changed. Review a new draw request.']);
                 }
 
                 $drawnAt = now('UTC');
@@ -82,8 +92,18 @@ class RunGiveawayDraw
 
                 if ($draw->outcome === 'completed') {
                     $keys = (new Randomizer(new Secure))->pickArrayKeys($candidates, $count);
+                    if ($message !== null) {
+                        $draw->forceFill([
+                            'message_subject' => $message['subject'],
+                            'message_html' => $message['html'],
+                            'dispatch_deadline_at' => now('UTC')->addSeconds(10),
+                        ])->save();
+                    }
                     foreach ($keys as $key) {
-                        $draw->winners()->create((array) $candidates[$key]);
+                        $winner = $draw->winners()->create((array) $candidates[$key]);
+                        if ($message !== null) {
+                            $winner->notifications()->create(['kind' => 'initial', 'request_key' => 'initial']);
+                        }
                     }
                     if ($kind === 'final') {
                         $event->final_draw_id = $draw->id;

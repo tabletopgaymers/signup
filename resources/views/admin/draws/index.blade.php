@@ -65,7 +65,13 @@
                                 <td>{{ $draw->requested_count }}</td>
                                 <td>{{ $draw->available_count }}</td>
                                 <td>{{ $draw->outcome === 'completed' ? $draw->requested_count : 0 }}</td>
-                                <td>{{ $draw->outcome === 'completed' ? 'Completed' : 'Insufficient entries' }}</td>
+                                <td>
+                                    @if ($draw->dispatch_deadline_at !== null)
+                                        <a href="{{ route('admin.draws.status', [$event, $draw]) }}">Notification status</a>
+                                    @else
+                                        {{ $draw->outcome === 'completed' ? 'Completed' : 'Insufficient entries' }}
+                                    @endif
+                                </td>
                             </tr>
                         @endforeach
                     </tbody>

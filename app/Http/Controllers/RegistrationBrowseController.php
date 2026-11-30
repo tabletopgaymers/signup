@@ -3,6 +3,7 @@
 namespace App\Http\Controllers;
 
 use App\Models\Registration;
+use App\Support\Csv;
 use Illuminate\Http\Response;
 use Symfony\Component\HttpFoundation\StreamedResponse;
 
@@ -35,15 +36,15 @@ class RegistrationBrowseController extends Controller
                 foreach (Registration::forOfficerReview()->cursor() as $registration) {
                     fputcsv($file, [
                         $registration->accepted_at->utc()->format('Y-m-d H:i:s.u'),
-                        $this->spreadsheetText($registration->first_name),
-                        $this->spreadsheetText($registration->last_name),
-                        $this->spreadsheetText($registration->email),
+                        Csv::spreadsheetText($registration->first_name),
+                        Csv::spreadsheetText($registration->last_name),
+                        Csv::spreadsheetText($registration->email),
                         $registration->newsletter ? 'Yes' : 'No',
-                        $registration->referral_other ? 'Other' : $this->spreadsheetText($registration->referral_event_name),
-                        $this->spreadsheetText($registration->referral_other_detail),
-                        $this->spreadsheetText($registration->sourceLabel()),
-                        $this->spreadsheetText($registration->source_other_detail),
-                        $this->spreadsheetText($registration->comments),
+                        $registration->referral_other ? 'Other' : Csv::spreadsheetText($registration->referral_event_name),
+                        Csv::spreadsheetText($registration->referral_other_detail),
+                        Csv::spreadsheetText($registration->sourceLabel()),
+                        Csv::spreadsheetText($registration->source_other_detail),
+                        Csv::spreadsheetText($registration->comments),
                     ], escape: '', eol: "\r\n");
                 }
             } finally {
@@ -54,13 +55,5 @@ class RegistrationBrowseController extends Controller
             'Cache-Control' => 'private, no-store',
             'X-Content-Type-Options' => 'nosniff',
         ]);
-    }
-
-    /** Quoting separates CSV cells. A leading apostrophe also stops spreadsheets evaluating formula-like cells. */
-    private function spreadsheetText(?string $value): string
-    {
-        $value ??= '';
-
-        return preg_match('/^(?:[\t\r\n]|[\p{Z}\p{Cc}\p{Cf}]*[=+\-@＝＋－＠])/u', $value) === 1 ? "'".$value : $value;
     }
 }

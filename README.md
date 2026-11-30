@@ -50,3 +50,9 @@ Run `php vendor/bin/pint --test` and `php artisan test` from an uncached disposa
 | Wrong GitHub checkout or deployed revision | Compare the approved repository, branch, and full SHA with the actual local checkout or active hosted release. |
 
 See the [Laravel install guide](https://laravel.com/docs/13.x/installation) and the [license](LICENSE.md).
+
+## Winner notifications
+
+Build the Vite assets for the Quill editor and apply the additive winner-notification migration to the approved database. The draw uses the application’s Laravel database queue even when the default connection is sync. Start the shared database worker with the configured `WINNER_MAIL_QUEUE` in its queue list (default `winner-notifications`). Run Laravel’s scheduler each minute so it can release interrupted draws and recover unsettled dispatch even when the worker is down.
+
+Local Herd with `APP_ENV=local` and `MAIL_MAILER=smtp` picks loopback SMTP capture. Hosted environments default to disabled. For an approved Graph cutover, set `WINNER_MAIL_TRANSPORT=graph` and the dedicated `WINNER_GRAPH_*` mailbox and app credentials. Graph outside production requires an approved `WINNER_GRAPH_TEST_RECIPIENT`. Review the queue and test data before changing destinations. Graph acceptance is recorded as Submitted for delivery. Replies and bounces go to the configured mailbox.

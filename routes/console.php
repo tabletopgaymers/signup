@@ -40,3 +40,5 @@ Artisan::command('newsletter:recover {--retry= : ID of a held newsletter sync to
 })->purpose('Recover queued newsletter work and optionally retry a held item after review');
 
 Schedule::command('newsletter:recover')->everyMinute()->withoutOverlapping(2);
+
+Schedule::command('winners:recover')->everyMinute()->withoutOverlapping(2);
