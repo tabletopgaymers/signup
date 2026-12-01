@@ -1,8 +1,9 @@
 :root {
+    --tg-purple: #662d91;
     color-scheme: light;
     font-family: system-ui, sans-serif;
     color: #162138;
-    background: #f4f6fa;
+    background: var(--tg-purple);
 }
 
 body {
@@ -25,6 +26,7 @@ body {
 
 h1 {
     margin: 0 0 .5rem;
+    color: var(--tg-purple);
     font-size: clamp(1.85rem, 6vw, 3rem);
 }
 
@@ -35,7 +37,7 @@ p {
 
 .organization {
     margin-bottom: .5rem;
-    color: #175951;
+    color: var(--tg-purple);
     font-weight: 700;
 }
 
@@ -68,7 +70,7 @@ p {
 
 .registration-form legend {
     padding: 0 .65rem 0 0;
-    color: #175951;
+    color: var(--tg-purple);
     font-weight: 700;
 }
 
@@ -179,13 +181,17 @@ a {
 
 .release {
     margin-top: 1rem;
-    color: #354660;
+    color: #fff;
     font-size: .875rem;
     overflow-wrap: anywhere;
 }
 
 .release summary {
     cursor: pointer;
+}
+
+.release summary:focus-visible {
+    outline-color: currentColor;
 }
 
 :focus-visible {
