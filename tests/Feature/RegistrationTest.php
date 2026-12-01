@@ -36,6 +36,7 @@ class RegistrationTest extends TestCase
             ->assertSee('value="information-flier" selected', escape: false)
             ->assertSee('turnstile/v0/api.js')
             ->assertSee('class="cf-turnstile"', escape: false)
+            ->assertSee('data-appearance="interaction-only"', escape: false)
             ->assertViewHas('newsletter', true);
 
         $attempt = $this->attemptFrom($form);

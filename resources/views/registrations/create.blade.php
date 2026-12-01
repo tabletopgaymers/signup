@@ -89,7 +89,7 @@
         @unless ($turnstileTestMode)
             <div id="cf-turnstile-response" tabindex="-1">
                 @if ($turnstileReady)
-                    <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-size="compact"></div>
+                    <div class="cf-turnstile" data-sitekey="{{ config('services.turnstile.site_key') }}" data-size="compact" data-appearance="interaction-only"></div>
                     <noscript><p>Enable JavaScript to complete the security check.</p></noscript>
                 @else
                     <p class="field-error">The security check is temporarily unavailable. Please try again later.</p>
