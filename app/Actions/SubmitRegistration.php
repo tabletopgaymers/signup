@@ -34,7 +34,7 @@ class SubmitRegistration
             $acceptedAt = now('UTC');
             if ($answer === true && ! $event?->acceptsEntriesAt($acceptedAt)) {
                 throw ValidationException::withMessages([
-                    'selected_event_id' => 'That giveaway is no longer available. Choose an open giveaway or select No to submit without entering.',
+                    'selected_event_id' => 'That giveaway is no longer available. Choose an open giveaway or continue without entering.',
                 ])->redirectTo(route('registrations.create'));
             }
 

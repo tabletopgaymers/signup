@@ -22,6 +22,9 @@
             <x-tg-ui::app.field name="name" for="name" label="Event name">
                 <input id="name" name="name" value="{{ $fieldValue('name', $event->name) }}" maxlength="150" required>
             </x-tg-ui::app.field>
+            <x-tg-ui::app.field name="location" for="location" label="Location">
+                <input id="location" name="location" value="{{ $fieldValue('location', $event->location) }}" maxlength="150">
+            </x-tg-ui::app.field>
             <x-tg-ui::app.field name="start_date" for="start_date" label="Start date">
                 <input id="start_date" name="start_date" type="date" value="{{ $fieldValue('start_date', $event->start_date) }}" required>
             </x-tg-ui::app.field>

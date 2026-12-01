@@ -1,9 +1,8 @@
 <x-layout title="Thank you · Tabletop Gaymers">
-    <p class="organization">Tabletop Gaymers</p>
-    <h1>Thank you for registering!</h1>
-    <p>Thanks for being part of the Tabletop Gaymers community.</p>
+    <x-registrations.page-heading subtitle="Thank you for registering!" />
+    <p>We appreciate you being part of the Tabletop Gaymers community.</p>
     @if ($newsletterReceipt !== null)
         <x-registrations.newsletter-notice :receipt="$newsletterReceipt" :confirmed="$showNewsletterConfirmation" />
     @endif
-    <p class="return-link"><a href="{{ route('registrations.create') }}">Back to Register Your Ribbon</a></p>
+    <p class="return-link"><a href="https://tabletopgaymers.org">Visit the Tabletop Gaymers website</a></p>
 </x-layout>

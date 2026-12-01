@@ -20,6 +20,15 @@ class StoreRegistrationRequest extends FormRequest
         if ($this->input('source_key') === 'talked-with-volunteer') {
             $this->merge(['source_key' => Registration::currentSourceKey($this->input('source_key'))]);
         }
+
+        // The radio carries either a convention ID or zero. Still accept the old two-field form.
+        if ($this->has('giveaway_choice')) {
+            $choice = $this->input('giveaway_choice');
+            $this->merge([
+                'giveaway_answer' => $choice === '0' || $choice === 0 ? '0' : '1',
+                'selected_event_id' => is_string($choice) || is_int($choice) ? $choice : null,
+            ]);
+        }
     }
 
     public function rules(TurnstileVerification $turnstile): array

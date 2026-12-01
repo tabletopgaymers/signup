@@ -36,7 +36,8 @@ class EventGiveawayTest extends TestCase
 
     public function test_event_management_requires_manager_access_and_keeps_the_referral_slug_stable(): void
     {
-        $input = $this->eventInput('Spring Gathering', '2026-03-08', '2026-03-08', true, 'America/Chicago');
+        $input = $this->eventInput('Spring Gathering', '2026-03-08', '2026-03-08', true, 'America/Chicago')
+            + ['location' => 'Chicago, Illinois'];
         $this->get('/admin/events')->assertRedirectToRoute('login');
 
         $officer = User::factory()->create([
@@ -50,10 +51,12 @@ class EventGiveawayTest extends TestCase
         $officer->forceFill(['is_convention_manager' => true])->save();
         $this->get('/admin/events/create')->assertOk()->assertSee('Create event');
         $this->post('/admin/events', [...$input, 'timezone' => '+01:00'])->assertSessionHasErrors('timezone');
+        $this->post('/admin/events', [...$input, 'location' => str_repeat('x', 151)])->assertSessionHasErrors('location');
         $this->post('/admin/events', $input)->assertStatus(303);
         $event = Event::sole();
 
         $this->assertSame('spring-gathering', $event->slug);
+        $this->assertSame('Chicago, Illinois', $event->location);
         $this->assertSame('2026-03-08 06:00:00', $event->starts_at->utc()->toDateTimeString());
         $this->assertSame('2026-03-09 05:00:00', $event->ends_at->utc()->toDateTimeString());
 
@@ -64,12 +67,19 @@ class EventGiveawayTest extends TestCase
             '2026-03-09 05:00:00.000000' => '0',
         ] as $instant => $shown) {
             $this->travelTo(CarbonImmutable::parse($instant, 'UTC'));
-            $this->get('/')->assertOk()->assertViewHas('giveawayShown', $shown);
+            $form = $this->get('/')->assertOk()->assertViewHas('giveawayShown', $shown);
+            if ($shown === '1') {
+                $form->assertSee('We are currently at <strong>Spring Gathering in Chicago, Illinois</strong> and are holding a giveaway', false)
+                    ->assertSee('Enter me in the giveaway at Spring Gathering')
+                    ->assertSee("I'm not interested in the giveaway", false)
+                    ->assertDontSee('<select id="selected_event_id"', false);
+            }
         }
 
-        $this->patch(route('admin.events.update', $event), [...$input, 'name' => 'Spring Gathering Revised'])->assertStatus(303);
-        $this->get(route('admin.events.edit', $event))->assertOk()->assertSee('spring-gathering');
+        $this->patch(route('admin.events.update', $event), [...$input, 'name' => 'Spring Gathering Revised', 'location' => 'Evanston, Illinois'])->assertStatus(303);
+        $this->get(route('admin.events.edit', $event))->assertOk()->assertSee('spring-gathering')->assertSee('Evanston, Illinois');
         $this->assertSame('spring-gathering', $event->refresh()->slug);
+        $this->assertSame('Evanston, Illinois', $event->location);
 
         $officer->forceFill(['is_convention_manager' => false])->save();
         $this->get(route('admin.events.edit', $event))->assertForbidden();
@@ -102,15 +112,25 @@ class EventGiveawayTest extends TestCase
 
         $form = $this->get('/?convention=past-convention&source=information-flier')->assertOk()
             ->assertViewHas('referral', (string) $past->id)
-            ->assertViewHas('giveawaySelection', '')
+            ->assertViewHas('giveawayChoice', '')
             ->assertViewHas('selectedSource', 'information-flier')
-            ->assertSee('Prizes must be claimed at the convention.');
+            ->assertSee('We are currently at <strong>multiple conventions</strong> where we are holding giveaways', false)
+            ->assertSee('Prizes must be claimed at the convention.')
+            ->assertSee('Enter me in the giveaway at Open Convention')
+            ->assertSee('Enter me in the giveaway at Second Convention')
+            ->assertDontSee('Enter me in the giveaway at Past Convention')
+            ->assertSee("I'm not interested in the giveaways", false)
+            ->assertDontSee('<select id="selected_event_id"', false);
         $attempt = $this->registrationAttemptFrom($form);
         $this->post('/registrations', [...$attempt, ...$this->answers()])->assertSessionHasErrors('giveaway_answer');
         $this->post('/registrations', [
+            ...$attempt, ...$this->answers(), 'first_name' => '', 'giveaway_choice' => (string) $second->id,
+        ])->assertSessionHasErrors('first_name');
+        $this->get('/')->assertOk()->assertViewHas('giveawayChoice', (string) $second->id)
+            ->assertSee('name="giveaway_choice" value="'.$second->id.'" checked required', false);
+        $this->post('/registrations', [
             ...$attempt, ...$this->answers(),
-            'referral' => (string) $first->id, 'selected_event_id' => (string) $second->id,
-            'giveaway_answer' => '1', 'source_key' => 'sponsor-token',
+            'referral' => (string) $first->id, 'giveaway_choice' => (string) $second->id, 'source_key' => 'sponsor-token',
         ])->assertStatus(303);
 
         $saved = Registration::sole();
@@ -153,19 +173,19 @@ class EventGiveawayTest extends TestCase
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-28 16:00:00', 'UTC'));
         $event = $this->saveEvent('Closing Convention', '2026-11-28', '2026-11-28', true);
-        $fresh = $this->get('/')->assertViewHas('giveawaySelection', (string) $event->id);
+        $fresh = $this->get('/')->assertViewHas('giveawayChoice', '');
         $input = [...$this->registrationAttemptFrom($fresh), ...$this->answers(), 'comments' => 'Retain my sample note'];
         app(SaveEvent::class)->handle($event, $this->eventInput($event->name, '2026-11-28', '2026-11-28', false));
 
         $this->post('/registrations', [
-            ...$input, 'giveaway_answer' => '1', 'selected_event_id' => (string) $event->id,
+            ...$input, 'giveaway_choice' => (string) $event->id,
         ])->assertSessionHasErrors('selected_event_id');
         $this->assertDatabaseEmpty('registrations');
 
         $retry = $this->get('/')->assertOk()->assertSee('Retain my sample note')
-            ->assertSee('No, submit without entering')->assertDontSee('Yes, enter the giveaway');
+            ->assertSee("I'm not interested in the giveaway", false)->assertDontSee('Enter me in the giveaway at');
         $this->assertSame($this->registrationAttemptFrom($fresh), $this->registrationAttemptFrom($retry));
-        $this->post('/registrations', [...$input, 'giveaway_answer' => '0'])->assertStatus(303);
+        $this->post('/registrations', [...$input, 'giveaway_choice' => '0'])->assertStatus(303);
         $this->assertFalse(Registration::sole()->giveaway_answer);
         $this->assertDatabaseEmpty('giveaway_entries');
 

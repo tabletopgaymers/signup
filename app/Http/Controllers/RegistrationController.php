@@ -34,8 +34,11 @@ class RegistrationController extends Controller
         $giveawayShown = $showGiveaway ? '1' : '0';
         $convention = $request->query('convention');
         $referral = $retry ? $request->old('referral') : (is_string($convention) ? $events->firstWhere('slug', $convention)?->id : null);
-        $priorSelection = $request->old('selected_event_id');
-        $giveawaySelection = $priorSelection ?? ($openGiveaways->count() === 1 ? $openGiveaways->first()->id : null);
+        $giveawayChoice = $request->old('giveaway_choice', match ($request->old('giveaway_answer')) {
+            '1', 1, true => $request->old('selected_event_id'),
+            '0', 0, false => '0',
+            default => null,
+        });
 
         return response()->view('registrations.create', [
             'attemptId' => $attemptId,
@@ -44,7 +47,7 @@ class RegistrationController extends Controller
             'events' => $events,
             'openGiveaways' => $openGiveaways,
             'referral' => is_scalar($referral) ? (string) $referral : '',
-            'giveawaySelection' => is_scalar($giveawaySelection) ? (string) $giveawaySelection : '',
+            'giveawayChoice' => is_string($giveawayChoice) || is_int($giveawayChoice) ? (string) $giveawayChoice : '',
             'selectedSource' => is_string($source) && isset(Registration::SOURCES[$source]) ? $source : '',
             'sources' => Registration::SOURCES,
             'newsletter' => ! $retry || (bool) $request->old('newsletter'),

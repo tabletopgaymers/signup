@@ -1,6 +1,7 @@
 :root {
     --tg-purple: #662d91;
     color-scheme: light;
+    scrollbar-gutter: stable;
     font-family: system-ui, sans-serif;
     color: #162138;
     background: var(--tg-purple);
@@ -18,7 +19,7 @@ body {
 
 .page {
     margin-top: clamp(.5rem, 3vw, 2rem);
-    padding: clamp(1rem, 4vw, 2.5rem);
+    padding: 20px;
     background: #fff;
     border: 1px solid #d9e0ed;
     border-radius: 1rem;
@@ -30,15 +31,19 @@ h1 {
     font-size: clamp(1.85rem, 6vw, 3rem);
 }
 
+.registration-heading {
+    text-align: center;
+}
+
+.registration-heading h2 {
+    margin: 0 0 .5rem;
+    color: var(--tg-purple);
+    font-size: clamp(1.5rem, 4.8vw, 2.1rem);
+}
+
 p {
     margin: 0;
     line-height: 1.6;
-}
-
-.organization {
-    margin-bottom: .5rem;
-    color: var(--tg-purple);
-    font-weight: 700;
 }
 
 .registration-form {
@@ -65,7 +70,7 @@ p {
     margin: .5rem 0 0;
     padding: 1rem 0 0;
     border: 0;
-    border-top: 1px solid #d9e0ed;
+    border-top: 2px solid var(--tg-purple);
 }
 
 .registration-form legend {
@@ -106,15 +111,22 @@ p {
     font: inherit;
 }
 
-.checkbox-field {
+.registration-form .checkbox-field {
     display: flex;
     align-items: center;
     gap: .625rem;
-    min-height: 2.75rem;
+    min-height: 1.5rem;
+    padding-inline-start: 1rem;
 }
 
-fieldset:has(input[name="giveaway_answer"]):not(:has(input[name="giveaway_answer"][value="1"]:checked)) > .giveaway-event {
-    display: none;
+.registration-form .registration-choice-section {
+    row-gap: .5rem;
+    padding-block: .5rem;
+}
+
+.giveaway-choices {
+    display: grid;
+    row-gap: .25rem;
 }
 
 .checkbox-field input {
@@ -132,7 +144,7 @@ fieldset:has(input[name="giveaway_answer"]):not(:has(input[name="giveaway_answer
     padding: .625rem 1.25rem;
     border: 0;
     border-radius: .375rem;
-    background: #175951;
+    background: var(--tg-purple);
     color: white;
     font: inherit;
     font-weight: 700;
@@ -140,7 +152,7 @@ fieldset:has(input[name="giveaway_answer"]):not(:has(input[name="giveaway_answer
 }
 
 .registration-form button:hover:not(:disabled) {
-    background: #11463f;
+    background: color-mix(in srgb, var(--tg-purple) 80%, black);
 }
 
 .registration-form button:disabled {
@@ -195,6 +207,6 @@ a {
 }
 
 :focus-visible {
-    outline: 2px solid #28519a;
+    outline: 2px solid var(--tg-purple);
     outline-offset: .25rem;
 }

@@ -16,7 +16,7 @@ class Event extends Model
     protected $dateFormat = 'Y-m-d H:i:s.u';
 
     protected $fillable = [
-        'name', 'start_date', 'stop_date', 'timezone', 'starts_at', 'ends_at', 'giveaway_enabled',
+        'name', 'location', 'start_date', 'stop_date', 'timezone', 'starts_at', 'ends_at', 'giveaway_enabled',
     ];
 
     protected function casts(): array

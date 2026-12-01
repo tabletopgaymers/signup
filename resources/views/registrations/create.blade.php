@@ -5,9 +5,8 @@
         @endpush
     @endif
 
-    <p class="organization">Tabletop Gaymers</p>
-    <h1>Register Your Ribbon</h1>
-    <p>Register your Gaymer or Ally ribbon so we can keep in touch.</p>
+    <x-registrations.page-heading subtitle="Register Your Ribbon" />
+    <p>Thank you for showing your pride and support by wearing a GAYMER or ALLY ribbon! Please register your ribbon by completing this form so that we can keep in touch.</p>
 
     @if ($errors->any())
         <div class="form-feedback" role="alert">
@@ -33,21 +32,24 @@
         <x-registrations.text-field name="email" label="Email" type="email" autocomplete="email" :maxlength="254" required />
         <x-registrations.text-field name="email_confirmation" label="Confirm email" type="email" autocomplete="off" :maxlength="254" required />
 
-        <div>
+        <fieldset class="registration-choice-section">
+            <legend>Tabletop Gaymers Newsletter</legend>
+            <p id="newsletter-description">Our newsletter is sent out a few times a month and helps keep the community up to date on our events and activities. If you are already subscribed, this will update your last contact date but will not create a duplicate entry.</p>
             <label class="checkbox-field">
                 <input id="newsletter" name="newsletter" type="checkbox" value="1" @checked($newsletter)
-                       @error('newsletter') aria-invalid="true" aria-describedby="newsletter-error" @enderror>
-                <span>Send me the Tabletop Gaymers newsletter</span>
+                       aria-describedby="newsletter-description @error('newsletter') newsletter-error @enderror"
+                       @error('newsletter') aria-invalid="true" @enderror>
+                <span>Subscribe to the Tabletop Gaymers newsletter</span>
             </label>
             @error('newsletter') <p class="field-error" id="newsletter-error">{{ $message }}</p> @enderror
-        </div>
+        </fieldset>
 
         @if ($giveawayShown === '1')
-            <x-registrations.giveaway :events="$openGiveaways" :selection="$giveawaySelection" />
+            <x-registrations.giveaway :events="$openGiveaways" :choice="$giveawayChoice" />
         @endif
 
         <fieldset>
-            <legend>Optional questions</legend>
+            <legend>Optional Questions</legend>
 
             <div class="form-field">
                 <label for="referral">Where did you hear about us?</label>
