@@ -134,7 +134,7 @@ p {
     height: 1.25rem;
     margin: 0;
     flex: none;
-    accent-color: #175951;
+    accent-color: var(--tg-purple);
 }
 
 .registration-form button {
