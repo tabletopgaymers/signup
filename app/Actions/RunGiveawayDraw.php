@@ -6,6 +6,7 @@ use App\Models\Event;
 use App\Models\GiveawayDraw;
 use App\Models\User;
 use App\Services\WinnerMail;
+use App\Support\StageRehearsal;
 use Carbon\CarbonInterface;
 use Illuminate\Database\UniqueConstraintViolationException;
 use Illuminate\Support\Facades\DB;
@@ -34,6 +35,9 @@ class RunGiveawayDraw
             return DB::transaction(function () use ($event, $officer, $requestId, $kind, $count, $message, $fingerprint): GiveawayDraw {
                 // Entry acceptance and event edits must finish before this draw reads any eligibility data.
                 $event = Event::lockForUpdate()->findOrFail($event->id);
+                if (StageRehearsal::run() !== null && ! StageRehearsal::owns($event)) {
+                    throw ValidationException::withMessages(['kind' => 'This event is outside the current Stage rehearsal.']);
+                }
                 $saved = GiveawayDraw::where('request_id', $requestId)->first();
                 if ($saved !== null) {
                     return $this->replay($saved, $fingerprint);
@@ -43,7 +47,13 @@ class RunGiveawayDraw
                     throw ValidationException::withMessages(['kind' => 'That draw is no longer available for this giveaway.']);
                 }
 
-                if (WinnerMail::enabled() !== ($message !== null)) {
+                $stageCapture = StageRehearsal::captureRequested();
+                $notificationsEnabled = WinnerMail::enabled();
+                if ($stageCapture && (! $notificationsEnabled || ! StageRehearsal::allowsEvent($event))) {
+                    throw ValidationException::withMessages(['kind' => 'This event is outside the verified Stage capture run.']);
+                }
+
+                if ($notificationsEnabled !== ($message !== null)) {
                     throw ValidationException::withMessages(['kind' => 'The notification settings changed. Review a new draw request.']);
                 }
 
@@ -69,10 +79,19 @@ class RunGiveawayDraw
                         ->whereColumn('winners.event_id', 'entries.event_id')
                         ->whereColumn('winners.email_key', 'registrations.email_key'))
                     ->select('entries.event_id', 'entries.id as entry_id', 'registrations.id as registration_id',
-                        'registrations.email_key', 'registrations.first_name', 'registrations.last_name', 'registrations.email')
+                        'registrations.email_key', 'registrations.first_name', 'registrations.last_name', 'registrations.email', 'registrations.submission_attempt_id')
                     ->selectRaw('ROW_NUMBER() OVER (PARTITION BY registrations.email_key ORDER BY registrations.accepted_at DESC, registrations.id DESC) AS email_rank');
                 $candidates = DB::query()->fromSub($ranked, 'ranked')
                     ->where('email_rank', 1)->get()->all();
+
+                if ($stageCapture) {
+                    $assigned = StageRehearsal::captureEmails();
+                    foreach ($candidates as $candidate) {
+                        if ($assigned === null || ! StageRehearsal::permitsRecipient($candidate->email, $candidate->submission_attempt_id, $assigned)) {
+                            throw ValidationException::withMessages(['kind' => 'The Stage draw contains a recipient outside this rehearsal run.']);
+                        }
+                    }
+                }
 
                 $draw = $event->giveawayDraws()->create([
                     'event_name' => $event->name,

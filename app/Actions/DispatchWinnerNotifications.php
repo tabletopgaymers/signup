@@ -3,8 +3,11 @@
 namespace App\Actions;
 
 use App\Jobs\SendWinnerNotification;
+use App\Models\Event;
 use App\Models\GiveawayDraw;
 use App\Models\WinnerNotification;
+use App\Services\WinnerMail;
+use App\Support\StageRehearsal;
 use Carbon\CarbonInterface;
 use Closure;
 use Illuminate\Database\QueryException;
@@ -16,6 +19,13 @@ class DispatchWinnerNotifications
 {
     public function initial(GiveawayDraw $draw): void
     {
+        if (app()->environment('stage')) {
+            $event = Event::query()->useWritePdo()->find($draw->event_id);
+            if ($event === null || ! WinnerMail::enabled() || ! StageRehearsal::allowsEvent($event)) {
+                return;
+            }
+        }
+
         if ($draw->dispatch_deadline_at === null || $draw->results_released_at !== null) {
             return;
         }
@@ -47,6 +57,11 @@ class DispatchWinnerNotifications
                     $notification = WinnerNotification::lockForUpdate()->find($notificationId);
                     if ($notification === null || $notification->send_state !== 'pending' || $notification->queued_attempt !== null
                         || ($initial && $notification->queue_outcome !== null) || $deadline?->lte(now('UTC'))) {
+                        return;
+                    }
+
+                    if (app()->environment('stage')
+                        && (! WinnerMail::enabled() || ! StageRehearsal::allowsWinner($notification->winner))) {
                         return;
                     }
 

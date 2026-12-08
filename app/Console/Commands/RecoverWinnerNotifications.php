@@ -16,6 +16,11 @@ class RecoverWinnerNotifications extends Command
 
     public function handle(DispatchWinnerNotifications $dispatch): int
     {
+        // The reserved Stage rehearsal uses immediate dispatch and its own inspected queue.
+        if (app()->environment('stage')) {
+            return self::SUCCESS;
+        }
+
         $now = now('UTC');
         GiveawayDraw::whereNull('results_released_at')->where('dispatch_deadline_at', '<=', $now)
             ->lazyById()->each(fn (GiveawayDraw $draw) => $dispatch->releaseResults($draw->id));

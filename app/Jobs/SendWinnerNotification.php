@@ -27,6 +27,14 @@ class SendWinnerNotification implements ShouldQueue
 
     public function handle(WinnerMail $mail, MicrosoftGraphMail $graph, WinnerMessage $messages, DispatchWinnerNotifications $dispatch): void
     {
+        if (app()->environment('stage') && (! WinnerMail::enabled()
+            || $this->job?->getConnectionName() !== 'database' || $this->job?->getQueue() !== config('winner-mail.queue'))) {
+            // A misconfigured worker must leave the saved attempt untouched for the scoped worker.
+            $this->release(60);
+
+            return;
+        }
+
         $claim = DB::transaction(function (): ?WinnerNotificationAttempt {
             $notification = WinnerNotification::lockForUpdate()->find($this->notificationId);
             if ($notification === null || $notification->send_state !== 'pending'
@@ -70,7 +78,7 @@ class SendWinnerNotification implements ShouldQueue
                 $notification->subject ?? $draw->message_subject, $notification->html ?? $draw->message_html,
                 $winner->first_name, $winner->last_name, $draw->event_name,
             );
-            $result = $mail->send($winner->email, $message['subject'], $message['html'], $graph);
+            $result = $mail->send($winner->email, $message['subject'], $message['html'], $graph, $winner);
         } catch (Throwable) {
             // An unexpected failure after claiming can leave acceptance unknown. Never replay this send.
             $result = ['outcome' => 'uncertain'];

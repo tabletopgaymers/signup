@@ -9,6 +9,7 @@ use App\Models\GiveawayWinner;
 use App\Services\WinnerMail;
 use App\Services\WinnerMessage;
 use App\Support\Csv;
+use App\Support\StageRehearsal;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
@@ -115,6 +116,7 @@ class WinnerNotificationController extends Controller
     private function requireWinner(Event $event, GiveawayDraw $draw, GiveawayWinner $winner): void
     {
         $this->requireReleased($event, $draw);
+        abort_if(app()->environment('stage') && ! StageRehearsal::allowsWinner($winner), 404);
         abort_unless($event->retired_at === null && $winner->draw_id === $draw->id && WinnerMail::enabled(), 404);
     }
 
