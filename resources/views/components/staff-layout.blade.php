@@ -9,6 +9,9 @@
             ['label' => 'Registrations', 'href' => route('admin.registrations.index'), 'current' => request()->routeIs('admin.registrations.*')],
             ['label' => 'Giveaway draws', 'href' => route('admin.draws.events'), 'current' => request()->routeIs('admin.draws.*')],
         ];
+        if ($officer->can('prune', \App\Models\Registration::class)) {
+            $navigation[] = ['label' => 'Record retention', 'href' => route('admin.retention.select'), 'current' => request()->routeIs('admin.retention.*')];
+        }
         if ($officer->can('manage', \App\Models\Event::class)) {
             $navigation[] = ['label' => 'Winner message', 'href' => route('admin.winner-message.edit'), 'current' => request()->routeIs('admin.winner-message.*')];
             $navigation[] = ['label' => 'Events', 'href' => route('admin.events.index'), 'current' => request()->routeIs('admin.events.*')];

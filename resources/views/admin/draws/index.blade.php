@@ -2,10 +2,15 @@
     <x-tg-ui::app.page-heading :title="$event->name.' draws'">
         <x-slot:actions>
             <x-tg-ui::app.action :href="route('admin.draws.events')">Choose another event</x-tg-ui::app.action>
+            @can('retire', $event)
+                <x-tg-ui::app.action :href="route('admin.retirement.select', $event)">Review retirement</x-tg-ui::app.action>
+            @endcan
         </x-slot:actions>
     </x-tg-ui::app.page-heading>
 
-    @if (! $event->giveaway_enabled)
+    @if ($event->retired_at !== null)
+        <p>This giveaway is retired.</p>
+    @elseif (! $event->giveaway_enabled)
         <p>This giveaway is disabled.</p>
     @endif
     @if ($event->final_draw_id)

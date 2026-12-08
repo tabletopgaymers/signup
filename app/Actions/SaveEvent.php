@@ -26,7 +26,7 @@ class SaveEvent
             $event = $original === null ? new Event : Event::lockForUpdate()->findOrFail($original->id);
             $editedAt = now('UTC');
             $enabled = (bool) $input['giveaway_enabled'];
-            $backfill = $enabled && (! $event->giveaway_enabled || $window->start < $event->starts_at);
+            $backfill = $event->retired_at === null && $enabled && (! $event->giveaway_enabled || $window->start < $event->starts_at);
 
             if (! $event->exists) {
                 $event->slug = $this->nextSlug($input['name']);

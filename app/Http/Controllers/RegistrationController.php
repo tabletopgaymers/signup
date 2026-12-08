@@ -28,7 +28,7 @@ class RegistrationController extends Controller
             : (string) Str::uuid();
         $source = Registration::currentSourceKey($retry ? $request->old('source_key') : $request->query('source'));
         $events = Event::orderBy('start_date', 'desc')->orderBy('name')->orderBy('id')->get();
-        $openGiveaways = Event::activeAt(now('UTC'))->where('giveaway_enabled', true)->whereNull('final_draw_id')
+        $openGiveaways = Event::activeAt(now('UTC'))->where('giveaway_enabled', true)->whereNull('final_draw_id')->whereNull('retired_at')
             ->orderBy('name')->orderBy('id')->get();
         $showGiveaway = $openGiveaways->isNotEmpty() || ($retry && $request->old('giveaway_shown') === '1');
         $giveawayShown = $showGiveaway ? '1' : '0';

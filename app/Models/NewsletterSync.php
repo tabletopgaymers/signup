@@ -42,6 +42,10 @@ class NewsletterSync extends Model
     {
         $target = MailchimpAudience::targetKey() ?? self::UNCONFIGURED_TARGET;
         $configured = $target !== self::UNCONFIGURED_TARGET;
+        if ($configured) {
+            // Record the exact audience of this consent in the same transaction as its work and job.
+            $registration->forceFill(['newsletter_target_key' => $target])->save();
+        }
         self::upsert([[
             'email_key' => $registration->email_key,
             'target_key' => $target,

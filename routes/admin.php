@@ -5,7 +5,9 @@ use App\Http\Controllers\EventController;
 use App\Http\Controllers\GiveawayDrawController;
 use App\Http\Controllers\MicrosoftSignInController;
 use App\Http\Controllers\MicrosoftTestSignInController;
+use App\Http\Controllers\RecordPruningController;
 use App\Http\Controllers\RegistrationBrowseController;
+use App\Http\Controllers\RetirementSettlementController;
 use App\Http\Controllers\WinnerMessageTemplateController;
 use App\Http\Controllers\WinnerNotificationController;
 use App\Http\Middleware\MicrosoftTestSession;
@@ -53,6 +55,25 @@ Route::prefix('admin')->name('admin.')->middleware('auth:web')->group(function (
         ->can('manage', Event::class)->name('winner-message.edit');
     Route::put('/winner-message', [WinnerMessageTemplateController::class, 'update'])
         ->can('manage', Event::class)->name('winner-message.update');
+    Route::prefix('retention')->name('retention.')->can('prune', Registration::class)->group(function (): void {
+        Route::get('/', [RecordPruningController::class, 'select'])->name('select');
+        Route::get('/preview', [RecordPruningController::class, 'select']);
+        Route::post('/preview', [RecordPruningController::class, 'preview'])->name('preview');
+        Route::post('/download', [RecordPruningController::class, 'download'])->block(15, 20)->name('download');
+        Route::post('/confirm', [RecordPruningController::class, 'destroy'])->block(15, 20)->name('destroy');
+    });
+    Route::prefix('events/{event}/retirement')->name('retirement.')->can('retire', 'event')->group(function (): void {
+        Route::get('/', [RecordPruningController::class, 'select'])->name('select');
+        Route::get('/preview', [RecordPruningController::class, 'select']);
+        Route::post('/preview', [RecordPruningController::class, 'preview'])->name('preview');
+        Route::post('/download', [RecordPruningController::class, 'download'])->block(15, 20)->name('download');
+        Route::post('/confirm', [RecordPruningController::class, 'destroy'])->block(15, 20)->name('destroy');
+    });
+    Route::prefix('events/{event}/retirement/notifications/{notification}')->name('retirement.settlement.')
+        ->can('settleRetirement', ['event', 'notification'])->group(function (): void {
+            Route::get('/settle', [RetirementSettlementController::class, 'review'])->name('review');
+            Route::post('/settle', [RetirementSettlementController::class, 'store'])->block(15, 20)->name('store');
+        });
     Route::get('/convention-managers', [ConventionManagerController::class, 'index'])
         ->can('manageConventionManagers', User::class)->name('convention-managers.index');
     Route::patch('/convention-managers/{officer}', [ConventionManagerController::class, 'update'])

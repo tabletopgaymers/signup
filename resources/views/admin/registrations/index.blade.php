@@ -12,6 +12,9 @@
             <table>
                 <thead>
                     <tr>
+                        @can('prune', \App\Models\Registration::class)
+                            <th scope="col">ID</th>
+                        @endcan
                         <th scope="col">Accepted (UTC)</th>
                         <th scope="col">Name</th>
                         <th scope="col">Email</th>
@@ -24,6 +27,9 @@
                 <tbody>
                     @foreach ($registrations as $registration)
                         <tr>
+                            @can('prune', \App\Models\Registration::class)
+                                <td>{{ $registration->id }}</td>
+                            @endcan
                             <td>{{ $registration->accepted_at->utc()->format('Y-m-d H:i:s') }}</td>
                             <td>{{ $registration->first_name }} {{ $registration->last_name }}</td>
                             <td>{{ $registration->email }}</td>

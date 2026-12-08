@@ -25,6 +25,7 @@ class Event extends Model
             'starts_at' => 'immutable_datetime',
             'ends_at' => 'immutable_datetime',
             'giveaway_enabled' => 'boolean',
+            'retired_at' => 'immutable_datetime',
         ];
     }
 
@@ -44,14 +45,14 @@ class Event extends Model
     /** Check an already loaded event after obtaining its row lock. */
     public function acceptsEntriesAt(DateTimeInterface $instant): bool
     {
-        return $this->giveaway_enabled && $this->final_draw_id === null
+        return $this->retired_at === null && $this->giveaway_enabled && $this->final_draw_id === null
             && $this->starts_at <= $instant && $this->ends_at > $instant;
     }
 
     /** The event's enabled and closure states govern new draws independently of the public dates. */
     public function availableDrawKinds(): array
     {
-        if (! $this->giveaway_enabled) {
+        if ($this->retired_at !== null || ! $this->giveaway_enabled) {
             return [];
         }
 

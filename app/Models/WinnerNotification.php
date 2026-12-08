@@ -20,6 +20,7 @@ class WinnerNotification extends Model
         return [
             'next_attempt_at' => 'immutable_datetime',
             'claim_expires_at' => 'immutable_datetime',
+            'retirement_settled_at' => 'immutable_datetime',
         ];
     }
 

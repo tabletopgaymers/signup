@@ -12,6 +12,7 @@ use App\Support\Csv;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use Illuminate\Validation\ValidationException;
 use Symfony\Component\HttpFoundation\StreamedResponse;
@@ -27,7 +28,7 @@ class WinnerNotificationController extends Controller
             'draw' => $draw,
             'winners' => ! $draw->resultsAvailable() ? collect() : $draw->winners()->with('notifications')
                 ->orderBy('last_name')->orderBy('first_name')->orderBy('id')->paginate(25),
-            'canSend' => WinnerMail::enabled(),
+            'canSend' => $event->retired_at === null && WinnerMail::enabled(),
         ]);
     }
 
@@ -85,13 +86,20 @@ class WinnerNotificationController extends Controller
         $this->requireWinner($event, $draw, $winner);
         $input = $request->validate(['request_key' => ['required', 'uuid']]);
         $message = $messages->fromRequest($request);
-        $notification = $winner->notifications()->firstOrCreate(['request_key' => $input['request_key']], $message + [
-            'kind' => 'follow-up',
-            'actor_id' => $request->user()->id,
-        ]);
-        if ($notification->actor_id !== $request->user()->id || $notification->subject !== $message['subject'] || $notification->html !== $message['html']) {
-            throw ValidationException::withMessages(['subject' => 'This follow-up request was already used. Open a new follow-up to change the message.']);
-        }
+        $notification = DB::transaction(function () use ($event, $draw, $winner, $request, $input, $message) {
+            // Retirement and follow-up creation use the same event lock.
+            $locked = Event::lockForUpdate()->findOrFail($event->id);
+            $this->requireWinner($locked, $draw, $winner);
+            $notification = $winner->notifications()->firstOrCreate(['request_key' => $input['request_key']], $message + [
+                'kind' => 'follow-up',
+                'actor_id' => $request->user()->id,
+            ]);
+            if ($notification->actor_id !== $request->user()->id || $notification->subject !== $message['subject'] || $notification->html !== $message['html']) {
+                throw ValidationException::withMessages(['subject' => 'This follow-up request was already used. Open a new follow-up to change the message.']);
+            }
+
+            return $notification;
+        }, attempts: 3);
 
         $dispatch->enqueue($notification->id, initial: true);
 
@@ -107,7 +115,7 @@ class WinnerNotificationController extends Controller
     private function requireWinner(Event $event, GiveawayDraw $draw, GiveawayWinner $winner): void
     {
         $this->requireReleased($event, $draw);
-        abort_unless($winner->draw_id === $draw->id && WinnerMail::enabled(), 404);
+        abort_unless($event->retired_at === null && $winner->draw_id === $draw->id && WinnerMail::enabled(), 404);
     }
 
     private function privateView(string $name, array $data): Response
