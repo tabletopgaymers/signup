@@ -34,7 +34,7 @@
 
         <fieldset class="registration-choice-section">
             <legend>Tabletop Gaymers Newsletter</legend>
-            <p id="newsletter-description">Our newsletter is sent out a few times a month and helps keep the community up to date on our events and activities. If you are already subscribed, this will update your last contact date but will not create a duplicate entry.</p>
+            <p id="newsletter-description">Our newsletter is sent out a few times a month and helps keep the community up to date on our events and activities. If you are already subscribed, your existing subscription stays as it is.</p>
             <label class="checkbox-field">
                 <input id="newsletter" name="newsletter" type="checkbox" value="1" @checked($newsletter)
                        aria-describedby="newsletter-description @error('newsletter') newsletter-error @enderror"
