@@ -10,6 +10,22 @@ Route::get('/registrations/thank-you', [RegistrationController::class, 'thankYou
 Route::get('/registrations/thank-you/newsletter', [RegistrationController::class, 'newsletterReceipt'])
     ->name('registrations.newsletter-receipt')->block(15, 20);
 
+Route::get('/release-info', function () {
+    abort_unless(app()->environment('stage'), 404);
+
+    $branch = config('release.branch');
+    $commit = config('release.revision');
+    abort_unless(filled($branch) && filled($commit), 503);
+
+    return response()->json([
+        'schema_version' => 1,
+        'app' => 'signup',
+        'environment' => 'stage',
+        'branch' => $branch,
+        'commit' => $commit,
+    ])->header('Cache-Control', 'no-store');
+});
+
 require __DIR__.'/admin.php';
 
 if (app()->environment('local')) {

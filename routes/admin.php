@@ -16,6 +16,7 @@ use App\Models\User;
 use Illuminate\Support\Facades\Route;
 
 Route::get('/sign-in', [MicrosoftSignInController::class, 'show'])->name('login');
+Route::get('/login', [MicrosoftSignInController::class, 'show']);
 Route::middleware(RequireMicrosoftTestMode::class)->group(function (): void {
     Route::get('/mstest', [MicrosoftTestSignInController::class, 'show'])->name('microsoft-test.show');
     Route::post('/mstest', [MicrosoftTestSignInController::class, 'store'])->block(15, 20)->name('microsoft-test.store');
