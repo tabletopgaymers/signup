@@ -19,15 +19,31 @@
     }
 @endphp
 <x-tg-ui::app.shell :$title app-name="TG Signup" :$navigation>
+    @if ($navigation)
+        <x-slot:navigationBrand>
+            <div class="app-brand"><a href="{{ route('admin.home') }}">TG Signup</a></div>
+        </x-slot:navigationBrand>
+        <x-slot:head>
+            @vite('resources/js/staff-shell.js')
+        </x-slot:head>
+        <x-slot:footer>
+            <x-staff-release-footer />
+        </x-slot:footer>
+    @endif
     @if ($officer)
         <x-slot:header-actions>
-            @if ($testName = session(\App\Http\Middleware\MicrosoftTestSession::DISPLAY_NAME))
-                <span>{{ $testName }}</span>
-            @endif
-            <form method="post" action="{{ route('logout') }}">
-                @csrf
-                <x-tg-ui::app.action type="submit" size="small">Sign out</x-tg-ui::app.action>
-            </form>
+            <details class="app-account" id="app-account">
+                <summary class="app-account-trigger">
+                    <span class="app-account-name">{{ session(\App\Http\Middleware\MicrosoftTestSession::DISPLAY_NAME) ?? $officer->name }}</span>
+                    <span aria-hidden="true">▾</span>
+                </summary>
+                <div class="app-account-panel">
+                    <form method="post" action="{{ route('logout') }}">
+                        @csrf
+                        <x-tg-ui::app.action variant="danger" type="submit">Sign out</x-tg-ui::app.action>
+                    </form>
+                </div>
+            </details>
         </x-slot:header-actions>
     @endif
     {{ $slot }}

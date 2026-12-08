@@ -1,3 +1,4 @@
+{{-- The optional navigationBrand slot is shown above the desktop and mobile navigation. --}}
 @props(['title', 'appName' => null, 'density' => 'standard', 'navigation' => []])
 @php
     $appName ??= config('app.name');
@@ -17,12 +18,15 @@
     <div @class(['app-body', 'app-body-without-navigation' => !$navigation])>
         @if($navigation)
             <aside class="app-sidebar">
+                {{ $navigationBrand ?? '' }}
                 <x-tg-ui::app.navigation :links="$navigation" label="Main navigation" />
             </aside>
         @endif
         <div class="app-main-column">
             <x-tg-ui::app.header>
-                <strong>{{ $appName }}</strong>
+                @if(! $navigation || ! isset($navigationBrand))
+                    <strong>{{ $appName }}</strong>
+                @endif
                 @if($navigation || isset($headerActions))
                     <div class="app-header-actions">
                         @if($navigation)
@@ -41,6 +45,7 @@
     @if($navigation)
         <dialog id="app-nav-dialog" class="app-nav-dialog" aria-label="Menu">
             <div class="app-drawer-heading"><x-tg-ui::app.action id="app-nav-close" autofocus>Close menu</x-tg-ui::app.action></div>
+            {{ $navigationBrand ?? '' }}
             <x-tg-ui::app.navigation :links="$navigation" label="Mobile navigation" />
         </dialog>
     @endif

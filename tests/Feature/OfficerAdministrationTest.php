@@ -69,6 +69,35 @@ class OfficerAdministrationTest extends TestCase
         fclose($file);
     }
 
+
+    public function test_staff_shell_shows_profile_and_release_metadata_in_stage_and_production(): void
+    {
+        $commit = str_repeat('a', 40);
+        config(['release.branch' => 'release-check', 'release.revision' => $commit, 'release.indicator' => false]);
+        $this->actingAs($this->officer()->fill(['name' => 'Synthetic Officer']));
+
+        config(['app.env' => 'stage']);
+        $stage = $this->get('/admin')->assertOk()
+            ->assertSee('Synthetic Officer')
+            ->assertSee('id="app-account"', escape: false)
+            ->assertSeeInOrder(['TG Signup</a>', 'Administration</a>'], escape: false)
+            ->assertSee('app-footer-environment app-environment-staging', escape: false)
+            ->assertSee('Stage Testing')
+            ->assertDontSee('Manage access');
+
+        $document = new \DOMDocument;
+        $document->loadHTML($stage->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $copy = (new \DOMXPath($document))->evaluate('string(//*[@data-copy-release]/@data-copy-release)');
+        $this->assertSame("Repository = tabletopgaymers/signup\nBranch = release-check\nCommit = $commit\nShort commit = aaaaaaa", $copy);
+
+        config(['app.env' => 'production']);
+        $this->get('/admin/registrations')->assertOk()
+            ->assertSee('release-check · aaaaaaa')
+            ->assertSee('Synthetic Officer')
+            ->assertDontSee('app-footer-environment', escape: false)
+            ->assertDontSee('Stage Testing');
+    }
+
     public function test_role_changes_recheck_the_database_and_preserve_the_fixed_administrator(): void
     {
         $fixed = $this->officer(self::FIXED);
