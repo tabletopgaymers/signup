@@ -3,12 +3,14 @@
 use App\Http\Middleware\MicrosoftTestSession;
 use App\Http\Middleware\RequireMicrosoftTestMode;
 use Illuminate\Foundation\Application;
+use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Foundation\Configuration\Exceptions;
 use Illuminate\Foundation\Configuration\Middleware;
 use Illuminate\Http\Request;
 use Illuminate\Session\Middleware\StartSession;
+use Illuminate\Support\Env;
 
-return Application::configure(basePath: dirname(__DIR__))
+$app = Application::configure(basePath: dirname(__DIR__))
     ->withRouting(
         web: __DIR__.'/../routes/web.php',
         commands: __DIR__.'/../routes/console.php',
@@ -27,3 +29,22 @@ return Application::configure(basePath: dirname(__DIR__))
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
         );
     })->create();
+
+// Stop a copied release before service providers can act on a mismatched environment.
+$app->afterBootstrapping(LoadConfiguration::class, function (Application $app): void {
+    $configured = $app['config']->get('app.env');
+    $runtime = Env::getRepository()->get('APP_ENV');
+    $preparation = Env::getRepository()->get('APP_PREPARATION_ID');
+    $effective = $app->environment();
+    $stageBoundary = in_array('stage', [$configured, $runtime, $effective], true);
+    $cacheMismatch = $app->make('config_loaded_from_cache') && $runtime !== null && $stageBoundary
+        && ($runtime !== $configured || $runtime !== $effective);
+    $misplacedPreparation = $preparation !== null && $preparation !== ''
+        && ($configured !== 'stage' || $effective !== 'stage');
+
+    if ($cacheMismatch || $misplacedPreparation) {
+        throw new RuntimeException('Signup release environment verification failed.');
+    }
+});
+
+return $app;

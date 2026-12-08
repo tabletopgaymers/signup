@@ -9,6 +9,7 @@ use GuzzleHttp\Client;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
+use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -17,9 +18,15 @@ use Throwable;
 
 class MicrosoftSignInController extends Controller
 {
-    public function show(): Response
+    public function show(Request $request): Response
     {
-        return response()->view('auth.sign-in', ['ready' => $this->isConfigured()])
+        $preparation = config('release.preparation_id');
+        $runtimePreparation = Env::getRepository()->get('APP_PREPARATION_ID');
+        $releaseCopy = app()->environment('stage') && $request->is('login')
+            && ($runtimePreparation === null || $runtimePreparation === $preparation)
+            && is_string($preparation) && preg_match('/\A[0-9a-f]{32}\z/', $preparation) ? $preparation : null;
+
+        return response()->view('auth.sign-in', ['ready' => $this->isConfigured(), 'releaseCopy' => $releaseCopy])
             ->header('Cache-Control', 'no-store');
     }
 

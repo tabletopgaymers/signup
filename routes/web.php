@@ -11,19 +11,21 @@ Route::get('/registrations/thank-you/newsletter', [RegistrationController::class
     ->name('registrations.newsletter-receipt')->block(15, 20);
 
 Route::get('/release-info', function () {
-    abort_unless(app()->environment('stage'), 404);
+    $headers = ['Cache-Control' => 'no-store'];
+    abort_unless(app()->environment('stage', 'production'), 404, headers: $headers);
 
     $branch = config('release.branch');
     $commit = config('release.revision');
-    abort_unless(filled($branch) && filled($commit), 503);
+    abort_unless(is_string($branch) && trim($branch) !== ''
+        && is_string($commit) && preg_match('/\A(?!0{40}\z)[0-9a-f]{40}\z/', $commit), 503, headers: $headers);
 
     return response()->json([
         'schema_version' => 1,
         'app' => 'signup',
-        'environment' => 'stage',
+        'environment' => app()->environment(),
         'branch' => $branch,
         'commit' => $commit,
-    ])->header('Cache-Control', 'no-store');
+    ], headers: $headers);
 });
 
 require __DIR__.'/admin.php';

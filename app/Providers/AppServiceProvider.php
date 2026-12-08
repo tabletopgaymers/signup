@@ -14,7 +14,10 @@ class AppServiceProvider extends ServiceProvider
      */
     public function register(): void
     {
-        //
+        // A copied Stage database must remain provider-inert even with stale cached settings.
+        if ($this->app->environment('stage')) {
+            $this->app['config']->set('services.mailchimp.enabled', false);
+        }
     }
 
     /**

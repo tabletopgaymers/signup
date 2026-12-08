@@ -50,6 +50,17 @@ class VerifyMailchimpTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_stage_rejects_the_diagnostic_even_with_configured_credentials(): void
+    {
+        Http::fake();
+        $this->app->instance('env', 'stage');
+        config(['services.mailchimp.enabled' => true]);
+        $this->artisan('setup:verify-mailchimp')
+            ->expectsOutput('Mailchimp credential checks are disabled on Stage.')
+            ->assertFailed();
+        Http::assertNothingSent();
+    }
+
     public function test_failure_output_contains_only_the_status_or_a_generic_transport_message(): void
     {
         Http::fake([self::PING => Http::sequence()

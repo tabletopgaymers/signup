@@ -14,6 +14,12 @@ class VerifyMailchimp extends Command
 
     public function handle(): int
     {
+        if ($this->laravel->environment('stage')) {
+            $this->error('Mailchimp credential checks are disabled on Stage.');
+
+            return self::FAILURE;
+        }
+
         $key = config('services.mailchimp.api_key');
         $prefix = config('services.mailchimp.server_prefix');
 

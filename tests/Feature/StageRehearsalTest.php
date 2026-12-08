@@ -142,6 +142,16 @@ class StageRehearsalTest extends TestCase
         $this->assertFalse(app(StageRehearsal::class)->connectedStageWriter($connection));
         $this->partialMock(StageRehearsal::class)->shouldReceive('connectedStageWriter')->andReturn(true);
         $this->assertTrue(WinnerMail::enabled());
+        foreach ([str_repeat('a', 32), 'invalid-preparation'] as $preparation) {
+            config(['release.preparation_id' => $preparation]);
+            $this->assertFalse(WinnerMail::enabled());
+            $this->assertNull(StageRehearsal::run());
+            $this->artisan('readiness:fixtures', [
+                'profile' => 'stage', '--database' => 'signup_stage',
+                '--run-tag' => 'a--b-', '--reservation' => 'fixture-reservation',
+            ])->expectsOutputToContain('matching configured run and reservation')->assertFailed();
+        }
+        config(['release.preparation_id' => null]);
         config(['mail.mailers.smtp.verify_peer' => false]);
         $this->assertFalse(WinnerMail::enabled());
         config(['mail.mailers.smtp' => array_diff_key(config('mail.mailers.smtp'), ['verify_peer' => true])]);

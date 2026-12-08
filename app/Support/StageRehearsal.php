@@ -7,6 +7,7 @@ use App\Models\GiveawayWinner;
 use App\Models\Registration;
 use App\Models\User;
 use Illuminate\Database\Connection;
+use Illuminate\Support\Env;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
 use RuntimeException;
@@ -18,13 +19,25 @@ class StageRehearsal
         $run = config('stage-rehearsal.run');
         $reservation = config('stage-rehearsal.reservation');
 
-        return app()->environment('stage') && is_string($run) && preg_match('/\A[a-z][a-z0-9-]{0,31}\z/', $run)
+        return app()->environment('stage') && ! self::hasPreparation() && is_string($run) && preg_match('/\A[a-z][a-z0-9-]{0,31}\z/', $run)
             && is_string($reservation) && preg_match('/\A[A-Za-z0-9_-]{8,96}\z/', $reservation) ? $run : null;
     }
 
     public static function captureRequested(): bool
     {
-        return app()->environment('stage') && config('stage-rehearsal.capture_enabled') === true;
+        return app()->environment('stage') && ! self::hasPreparation() && config('stage-rehearsal.capture_enabled') === true;
+    }
+
+    /** A preparation marker takes rehearsal offline even when malformed or newer than the Laravel config cache. */
+    private static function hasPreparation(): bool
+    {
+        foreach ([config('release.preparation_id'), Env::getRepository()->get('APP_PREPARATION_ID')] as $value) {
+            if ($value !== null && $value !== '') {
+                return true;
+            }
+        }
+
+        return false;
     }
 
     /** Reserve the batch addresses until this run and reservation are retired, including during capture. */
