@@ -17,8 +17,7 @@
 @endphp
 <x-tg-ui::app.shell :title="trim($__env->yieldContent('title'))" app-name="TG UI Style Guide" :navigation="$navigation">
     <x-slot:head>
-        <link rel="stylesheet" href="{{ asset('vendor/tg-ui/guide.css') }}">
-        <script type="module" src="{{ asset('vendor/tg-ui/guide.js') }}"></script>
+        <x-tg-ui::assets bundle="guide" />
     </x-slot:head>
     <x-slot:headerActions>
         <label>Display density

@@ -9,8 +9,7 @@
     <meta charset="utf-8">
     <meta name="viewport" content="width=device-width, initial-scale=1">
     <title>{{ $title }} · {{ $appName }}</title>
-    <link rel="stylesheet" href="{{ asset('vendor/tg-ui/app.css') }}">
-    <script type="module" src="{{ asset('vendor/tg-ui/app.js') }}"></script>
+    <x-tg-ui::assets bundle="app" />
     {{ $head ?? '' }}
 </head>
 <body class="app-shell" data-density="{{ $density }}">

@@ -33,6 +33,7 @@ class MicrosoftStaffSignInTest extends TestCase
     protected function setUp(): void
     {
         parent::setUp();
+        $this->withoutVite();
 
         config(['services.microsoft' => [
             'tenant' => self::TENANT,
