@@ -5,6 +5,7 @@ namespace App\Support;
 use App\Models\Event;
 use App\Models\GiveawayWinner;
 use App\Models\Registration;
+use App\Models\User;
 use Illuminate\Database\Connection;
 use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Str;
@@ -24,6 +25,40 @@ class StageRehearsal
     public static function captureRequested(): bool
     {
         return app()->environment('stage') && config('stage-rehearsal.capture_enabled') === true;
+    }
+
+    /** Reserve the batch addresses until this run and reservation are retired, including during capture. */
+    public static function reservedBrowserCase(mixed $email): ?int
+    {
+        if (self::run() !== 'signup-dec08-live'
+            || config('stage-rehearsal.reservation') !== 'b66a1b46e7b09fd4addc16a9aa0fd0c9'
+            || ! is_string($email)
+            || ! preg_match('/\Abrowser-(0[1-9]|[12][0-9]|3[0-6])@signup-dec08-live\.signup-rehearsal\.test\z/', Str::lower($email), $parts)) {
+            return null;
+        }
+
+        return (int) $parts[1];
+    }
+
+    /** Only the fixed administrator with the matching visible marker may use a reserved batch address. */
+    public static function ownsBrowserCase(?User $officer, int $case, mixed $comments): bool
+    {
+        return $officer?->isFixedAdministrator() === true && $comments === sprintf('signup-dec08-live-browser-%02d', $case);
+    }
+
+    /** The exception also requires a canonical address and the rehearsed provider settings. */
+    public static function skipsBrowserTurnstile(?User $officer, mixed $email, mixed $comments): bool
+    {
+        if (config('stage-rehearsal.browser_turnstile_bypass') !== true) {
+            return false;
+        }
+
+        $case = self::reservedBrowserCase($email);
+
+        return $case !== null && $case >= 3 && $email === Str::lower($email) && self::ownsBrowserCase($officer, $case, $comments)
+            && config('services.turnstile.test_mode') === false
+            && config('services.mailchimp.enabled') !== true
+            && config('winner-mail.transport') === 'disabled' && ! self::captureRequested();
     }
 
     public static function domain(): string

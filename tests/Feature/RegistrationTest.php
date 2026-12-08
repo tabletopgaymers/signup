@@ -2,11 +2,15 @@
 
 namespace Tests\Feature;
 
+use App\Actions\SaveEvent;
 use App\Models\Registration;
+use App\Models\User;
+use App\Support\StageRehearsal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\RateLimiter;
+use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
 use Tests\TestCase;
 
@@ -197,6 +201,162 @@ class RegistrationTest extends TestCase
             ->post('/registrations', [...$attempt, ...$this->answers()])->assertStatus(419);
         $this->assertDatabaseCount('registrations', 0);
         Http::assertNothingSent();
+    }
+
+    public function test_stage_browser_exception_preserves_the_form_and_records_each_exact_case_once_without_providers(): void
+    {
+        Http::fake();
+        $this->actingAs($this->stageAdministrator());
+        $this->partialMock(StageRehearsal::class)->shouldReceive('connectedStageWriter')->andReturn(true);
+        $date = now('UTC')->toDateString();
+        $event = app(SaveEvent::class)->handle(null, [
+            'name' => StageRehearsal::slug('overlap'), 'start_date' => $date, 'stop_date' => $date,
+            'timezone' => 'UTC', 'giveaway_enabled' => true,
+        ]);
+        $form = $this->get('/')->assertOk()->assertSee('turnstile/v0/api.js')
+            ->assertSee('data-appearance="interaction-only"', escape: false);
+        $attempt = $this->attemptFrom($form) + ['_token' => session()->token()];
+        $answers = $this->stageBrowserAnswers(3) + ['cf-turnstile-response' => 'unused-provider-token'];
+        $this->post('/registrations', [...$attempt, ...$answers, 'giveaway_choice' => '0'])
+            ->assertSessionHasErrors('giveaway_answer');
+        $this->post('/registrations', [...$attempt, ...$answers, 'giveaway_choice' => (string) $event->id])
+            ->assertStatus(303)->assertRedirectToRoute('registrations.thank-you');
+        $this->assertDatabaseHas('registrations', [
+            'email' => $answers['email'], 'comments' => $answers['comments'], 'newsletter' => true, 'selected_event_id' => $event->id,
+        ]);
+        $this->assertSame(1, $event->giveawayEntries()->count());
+        $this->post('/registrations', $attempt)->assertStatus(303);
+        $fresh = $this->attemptFrom($this->get('/')) + ['_token' => session()->token()];
+        $this->assertNotSame($attempt['submission_attempt_id'], $fresh['submission_attempt_id']);
+        $this->post('/registrations', [...$fresh, ...$answers, 'giveaway_choice' => (string) $event->id])
+            ->assertSessionHasErrors('email');
+        $declined = $this->stageBrowserAnswers(36);
+        $this->post('/registrations', [...$fresh, ...$declined, 'giveaway_choice' => '0'])->assertStatus(303);
+        $this->assertDatabaseHas('registrations', ['email' => $declined['email'], 'selected_event_id' => null, 'giveaway_answer' => false]);
+        $this->assertDatabaseCount('registrations', 2);
+        $this->assertDatabaseEmpty('newsletter_syncs');
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertNothingSent();
+    }
+
+    public function test_stage_browser_exception_requires_the_fixed_session_and_exact_scope(): void
+    {
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'hostname' => 'stage.example.test'])]);
+        $admin = $this->stageAdministrator();
+        $answers = $this->stageBrowserAnswers(36);
+        $attempt = $this->attemptFrom($this->get('/')) + ['_token' => session()->token()];
+        $this->post('/registrations', [...$attempt, ...$answers])->assertSessionHasErrors('cf-turnstile-response');
+        $manager = User::factory()->create([
+            'microsoft_tenant_id' => $admin->microsoft_tenant_id, 'microsoft_object_id' => (string) Str::uuid(), 'is_convention_manager' => true,
+        ]);
+        $this->actingAs($manager);
+        $this->post('/registrations', [...$attempt, ...$answers])->assertSessionHasErrors('cf-turnstile-response');
+        $this->actingAs($admin);
+        foreach ([
+            'stage-rehearsal.browser_turnstile_bypass' => false,
+            'stage-rehearsal.run' => 'different-run',
+            'stage-rehearsal.reservation' => 'different-reservation',
+            'services.mailchimp.enabled' => true,
+        ] as $setting => $value) {
+            $original = config($setting);
+            config([$setting => $value]);
+            $this->post('/registrations', [...$attempt, ...$answers])->assertSessionHasErrors('cf-turnstile-response');
+            config([$setting => $original]);
+        }
+        $this->app->instance('env', 'development');
+        $this->post('/registrations', [...$attempt, ...$answers])->assertSessionHasErrors('cf-turnstile-response');
+        $this->app->instance('env', 'stage');
+        foreach ([$this->stageBrowserAnswers(2), $this->stageBrowserAnswers(37), [...$answers, 'comments' => 'signup-dec08-live-browser-35']] as $outside) {
+            $this->post('/registrations', [...$attempt, ...$outside])->assertSessionHasErrors('cf-turnstile-response');
+        }
+        $this->post('/registrations', [...$attempt, ...$answers])->assertSessionHasErrors([
+            'cf-turnstile-response' => 'The security check is temporarily unavailable. Please try again.',
+        ]);
+        $this->assertDatabaseEmpty('registrations');
+        Http::assertNothingSent();
+
+        $this->post('/registrations', [...$attempt, ...$this->answers()])->assertStatus(303);
+        Http::assertSentCount(1);
+    }
+
+    public function test_stage_browser_reservation_blocks_native_preemption_and_normalized_duplicate(): void
+    {
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'hostname' => 'stage.example.test'])]);
+        $admin = $this->stageAdministrator();
+        $this->partialMock(StageRehearsal::class)->shouldReceive('connectedStageWriter')->andReturn(true);
+        $date = now('UTC')->toDateString();
+        $event = app(SaveEvent::class)->handle(null, [
+            'name' => StageRehearsal::slug('overlap'), 'start_date' => $date, 'stop_date' => $date,
+            'timezone' => 'UTC', 'giveaway_enabled' => true,
+        ]);
+        $attempt = $this->attemptFrom($this->get('/')) + ['_token' => session()->token()];
+        $answers = $this->stageBrowserAnswers(3) + ['giveaway_choice' => (string) $event->id];
+        $native = [...$answers, 'email' => strtoupper($answers['email']), 'cf-turnstile-response' => 'valid-native-token'];
+
+        $this->post('/registrations', [...$attempt, ...$native])->assertSessionHasErrors('email');
+        $this->assertDatabaseEmpty('registrations');
+        Http::assertNothingSent();
+
+        $this->actingAs($admin);
+        $this->post('/registrations', [...$attempt, ...$native, 'comments' => 'wrong marker'])->assertSessionHasErrors('email');
+        $this->post('/registrations', [...$attempt, ...$answers])->assertStatus(303);
+        $caseTwoAttempt = $this->attemptFrom($this->get('/')) + ['_token' => session()->token()];
+        $caseTwo = $this->stageBrowserAnswers(2) + ['giveaway_choice' => (string) $event->id];
+        $this->post('/registrations', [...$caseTwoAttempt, ...$caseTwo])->assertSessionHasErrors('cf-turnstile-response');
+        $this->post('/registrations', [...$caseTwoAttempt, ...$caseTwo, 'cf-turnstile-response' => 'valid-case-two'])->assertStatus(303);
+
+        config([
+            'stage-rehearsal.browser_turnstile_bypass' => false,
+            'stage-rehearsal.capture_enabled' => true,
+            'winner-mail.transport' => 'smtp',
+        ]);
+        $fresh = $this->attemptFrom($this->get('/')) + ['_token' => session()->token()];
+        $this->assertNotSame($attempt['submission_attempt_id'], $fresh['submission_attempt_id']);
+        $this->post('/registrations', [...$fresh, ...$answers])->assertSessionHasErrors('cf-turnstile-response');
+        $this->post('/registrations', [...$fresh, ...$native])->assertSessionHasErrors([
+            'email' => 'This rehearsal address has already registered.',
+        ]);
+        $this->post('/registrations', [...$fresh, ...$caseTwo, 'cf-turnstile-response' => 'valid-case-two-duplicate'])
+            ->assertSessionHasErrors(['email' => 'This rehearsal address has already registered.']);
+        $this->post('/registrations', $attempt)->assertStatus(303);
+        $this->post('/registrations', $caseTwoAttempt)->assertStatus(303);
+        $this->assertDatabaseCount('registrations', 2);
+        $this->assertSame(2, $event->giveawayEntries()->count());
+        Http::assertSentCount(3);
+    }
+
+    private function stageAdministrator(): User
+    {
+        $this->app->instance('env', 'stage');
+        $tenant = (string) Str::uuid();
+        $object = (string) Str::uuid();
+        config([
+            'app.url' => 'https://stage.example.test',
+            'services.microsoft.tenant' => $tenant,
+            'services.microsoft.bootstrap_tenant_id' => $tenant,
+            'services.microsoft.bootstrap_object_id' => $object,
+            'services.turnstile.test_mode' => false,
+            'services.mailchimp.enabled' => false,
+            'winner-mail.transport' => 'disabled',
+            'stage-rehearsal.capture_enabled' => false,
+            'stage-rehearsal.run' => 'signup-dec08-live',
+            'stage-rehearsal.reservation' => 'b66a1b46e7b09fd4addc16a9aa0fd0c9',
+            'stage-rehearsal.browser_turnstile_bypass' => true,
+        ]);
+
+        return User::factory()->create(['microsoft_tenant_id' => $tenant, 'microsoft_object_id' => $object]);
+    }
+
+    private function stageBrowserAnswers(int $number): array
+    {
+        $suffix = sprintf('%02d', $number);
+        $email = 'browser-'.$suffix.'@signup-dec08-live.signup-rehearsal.test';
+
+        return [
+            'first_name' => 'Stage', 'last_name' => 'Browser '.$suffix,
+            'email' => $email, 'email_confirmation' => $email,
+            'comments' => 'signup-dec08-live-browser-'.$suffix, 'newsletter' => '1',
+        ];
     }
 
     private function attemptFrom(TestResponse $form): array

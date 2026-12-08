@@ -71,7 +71,7 @@ class RegistrationController extends Controller
             $this->throttleNewSubmission($request);
 
             // Resolve the Form Request only for a new write. A saved POST can be replayed without a fresh token.
-            $saved = $submit->handle($attemptId, app(StoreRegistrationRequest::class)->validated());
+            $saved = $submit->handle($attemptId, app(StoreRegistrationRequest::class)->validated(), $request->user());
         }
 
         $receipt = [];
