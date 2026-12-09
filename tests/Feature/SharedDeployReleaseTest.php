@@ -101,26 +101,31 @@ class SharedDeployReleaseTest extends TestCase
         $this->app->instance('env', 'stage');
         $valid = str_repeat('a1', 16);
         $attribute = 'data-release-copy';
+        $marker = $attribute.'="'.$valid.'"';
+        $preparationControl = 'Copy Preparation ID';
         config(['stage-rehearsal.run' => 'fixture', 'stage-rehearsal.reservation' => 'fixture-reservation']);
 
         foreach ([null, '', 'malformed', strtoupper($valid), $valid] as $preparation) {
             config(['release.preparation_id' => $preparation]);
-            $response = $this->get('/login')->assertOk();
+            $response = $this->get('/login')->assertOk()->assertSee('Copy Git version information');
             if ($preparation === $valid) {
-                $response->assertSee($attribute.'="'.$valid.'"', escape: false);
+                $response->assertSee($marker, escape: false)->assertSee($preparationControl);
             } else {
-                $response->assertDontSee($attribute);
+                $response->assertDontSee($preparationControl);
             }
         }
         foreach (['', 'malformed', str_repeat('b2', 16)] as $runtimePreparation) {
             $this->withVariables(['APP_PREPARATION_ID' => $runtimePreparation],
-                fn () => $this->get('/login')->assertOk()->assertDontSee($attribute));
+                fn () => $this->get('/login')->assertOk()->assertDontSee($preparationControl));
         }
         $this->withVariables(['APP_PREPARATION_ID' => $valid],
-            fn () => $this->get('/login')->assertOk()->assertSee($attribute.'="'.$valid.'"', escape: false));
-        $this->get('/sign-in')->assertOk()->assertDontSee($attribute);
+            fn () => $this->get('/login')->assertOk()->assertSee($marker, escape: false)->assertSee($preparationControl));
+        $this->get('/sign-in')->assertOk()
+            ->assertSee('Copy Git version information')
+            ->assertDontSee($preparationControl)
+            ->assertDontSee($marker, escape: false);
         $this->app->instance('env', 'production');
-        $this->get('/login')->assertOk()->assertDontSee($attribute);
+        $this->get('/login')->assertOk()->assertDontSee($preparationControl);
 
         $this->app->instance('env', 'stage');
         config(['release.preparation_id' => null, 'stage-rehearsal.capture_enabled' => true]);

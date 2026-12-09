@@ -1,35 +1,37 @@
-{{-- Staff footer uses release metadata supplied by the deployed app. The public release indicator is independent. --}}
+{{-- Contents of the TG UI staff footer. A caller may pass a Preparation ID validated by ReleaseMetadata. --}}
+@props(['preparationId' => null])
 @php
-    $environment = match (config('app.env')) {
-        'local' => ['local', 'Local Development'],
-        'development' => ['development', 'Development'],
-        'testing' => ['testing', 'Testing'],
-        'stage', 'staging' => ['staging', 'Stage Testing'],
-        default => null,
+    $environment = config('app.env');
+    $environmentLabel = match ($environment) {
+        'local' => 'Local Development',
+        'development' => 'Development',
+        'stage', 'staging' => 'Stage Testing',
+        'testing' => 'Testing',
+        default => '',
     };
-    $branch = config('release.branch');
-    $revision = config('release.revision');
-    $fullCommit = is_string($revision) && preg_match('/\A[0-9a-f]{40}\z/i', $revision) ? $revision : null;
-    $shortCommit = $fullCommit === null ? null : substr($fullCommit, 0, 7);
-    $version = implode(' · ', array_filter([$branch, $shortCommit]));
-    $copy = filled($branch) && $fullCommit !== null ? implode("\n", [
-        'Repository = '.config('release.repository'),
-        'Branch = '.$branch,
-        'Commit = '.$fullCommit,
-        'Short commit = '.$shortCommit,
-    ]) : null;
+    ['branch' => $branch, 'revision' => $revision, 'modified' => $modified] = \App\Support\ReleaseMetadata::forFooter();
+    $short = preg_match('/\A[0-9a-f]{40,64}\z/i', $revision) ? substr($revision, 0, 7) : $revision;
+    $version = implode(' · ', array_filter([$branch, $short])) ?: 'Version unavailable';
+    $copyLines = [
+        'Git Repo: '.config('release.repository'),
+        'Branch: '.($branch ?: 'Unavailable').($modified ? ' (modified)' : ''),
+        'Commit: '.($revision ?: 'Unavailable'),
+        'Short: '.($short ?: 'Unavailable'),
+    ];
+    if ($preparationId !== null) {
+        $copyLines[] = 'Preparation ID: '.$preparationId;
+    }
+    $copyText = implode("\n", $copyLines);
 @endphp
-<div>
-    <span>TG Signup</span>
-    @if ($environment)
-        <span class="app-footer-environment app-environment-{{ $environment[0] }}">{{ $environment[1] }}</span>
+<div data-release-footer @class(['app-footer-content', 'app-footer-with-preparation' => $preparationId !== null])>
+    <span>TG Signup
+        @if ($environmentLabel !== '')
+            · <strong class="app-footer-environment app-environment-{{ $environment }}">{{ $environmentLabel }}</strong>
+        @endif
+    </span>
+    @if ($preparationId !== null)
+        <x-tg-ui::app.action control="copy" class="app-footer-preparation" data-release-copy="{{ $preparationId }}" aria-label="Copy Preparation ID">Preparation ID · <span class="app-preparation-id">{{ $preparationId }}</span></x-tg-ui::app.action>
     @endif
+    <x-tg-ui::app.action control="copy" class="app-footer-version" :data-release-copy="$copyText" aria-label="Copy Git version information">{{ $version }}@if ($modified) · <strong class="app-release-modified">modified</strong>@endif</x-tg-ui::app.action>
+    <span class="staff-release-copy-status" data-release-copy-status role="status"></span>
 </div>
-@if ($copy)
-    <div class="app-footer-version">
-        <button type="button" class="app-action app-action-secondary app-action-small" data-copy-release="{{ $copy }}" aria-label="Copy version details for {{ $version }}">{{ $version }}</button>
-        <span role="status" data-copy-release-status></span>
-    </div>
-@elseif ($version !== '')
-    <span class="app-footer-version">{{ $version }}</span>
-@endif

@@ -5,11 +5,11 @@ namespace App\Http\Controllers;
 use App\Actions\SignInMicrosoftOfficer;
 use App\Http\Middleware\MicrosoftTestSession;
 use App\Services\StaffMicrosoftProvider;
+use App\Support\ReleaseMetadata;
 use GuzzleHttp\Client;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
 use Illuminate\Http\Response;
-use Illuminate\Support\Env;
 use Illuminate\Support\Facades\Auth;
 use Illuminate\Support\Facades\Log;
 use Illuminate\Support\Str;
@@ -20,13 +20,9 @@ class MicrosoftSignInController extends Controller
 {
     public function show(Request $request): Response
     {
-        $preparation = config('release.preparation_id');
-        $runtimePreparation = Env::getRepository()->get('APP_PREPARATION_ID');
-        $releaseCopy = app()->environment('stage') && $request->is('login')
-            && ($runtimePreparation === null || $runtimePreparation === $preparation)
-            && is_string($preparation) && preg_match('/\A[0-9a-f]{32}\z/', $preparation) ? $preparation : null;
+        $preparationId = $request->is('login') ? ReleaseMetadata::preparationId() : null;
 
-        return response()->view('auth.sign-in', ['ready' => $this->isConfigured(), 'releaseCopy' => $releaseCopy])
+        return response()->view('auth.sign-in', ['ready' => $this->isConfigured(), 'preparationId' => $preparationId])
             ->header('Cache-Control', 'no-store');
     }
 

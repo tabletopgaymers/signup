@@ -1,7 +1,7 @@
-<x-staff-layout title="Staff sign-in">
+<x-staff-layout title="Staff sign-in" :$preparationId>
     <x-tg-ui::app.page-heading title="Staff sign-in" />
     <x-tg-ui::app.panel>
-        <p @if ($releaseCopy !== null) data-release-copy="{{ $releaseCopy }}" @endif>Sign in with your Tabletop Gaymers Microsoft account.</p>
+        <p>Sign in with your Tabletop Gaymers Microsoft account.</p>
         @error('microsoft')
             <p role="alert">{{ $message }}</p>
         @enderror

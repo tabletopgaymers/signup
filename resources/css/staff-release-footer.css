@@ -1,0 +1,50 @@
+.app-footer > .app-footer-content {
+    display: flex;
+    flex-wrap: wrap;
+    gap: inherit;
+    justify-content: inherit;
+    width: 100%;
+}
+
+.app-footer > .app-footer-with-preparation {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto minmax(0, 1fr);
+    align-items: start;
+}
+
+.app-footer-preparation {
+    justify-self: center;
+    flex-wrap: wrap;
+    column-gap: .3em;
+}
+
+.app-preparation-id {
+    white-space: nowrap;
+}
+
+.app-footer-with-preparation .app-footer-version {
+    justify-self: end;
+    min-width: 0;
+    max-width: 100%;
+    text-align: right;
+}
+
+.app-release-modified {
+    color: var(--app-danger);
+    font-weight: 700;
+}
+
+.staff-release-copy-status {
+    position: absolute;
+    width: 1px;
+    height: 1px;
+    overflow: hidden;
+    clip-path: inset(50%);
+    white-space: nowrap;
+}
+
+@media (width < 64rem) {
+    .app-footer > .app-footer-with-preparation {
+        grid-template-columns: minmax(0, 1fr);
+    }
+}

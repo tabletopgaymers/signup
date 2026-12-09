@@ -1,5 +1,5 @@
 {{-- Shared TG UI shell for sign-in and administration. Authenticated officers get navigation from their current policy grants. --}}
-@props(['title'])
+@props(['title', 'preparationId' => null])
 @php
     $officer = auth('web')->user();
     $navigation = [];
@@ -26,13 +26,19 @@
         <x-slot:navigationBrand>
             <div class="app-brand"><a href="{{ route('admin.home') }}">TG Signup</a></div>
         </x-slot:navigationBrand>
-        <x-slot:head>
-            @vite('resources/js/staff-shell.js')
-        </x-slot:head>
-        <x-slot:footer>
-            <x-staff-release-footer />
-        </x-slot:footer>
     @endif
+    <x-slot:head>
+        @vite('resources/js/staff-shell.js')
+    </x-slot:head>
+    @php
+        // The controller supplies the marker for /login; the other guest route must omit it.
+        $preparationId = request()->is('admin', 'admin/*')
+            ? \App\Support\ReleaseMetadata::preparationId()
+            : $preparationId;
+    @endphp
+    <x-slot:footer>
+        <x-staff-release-footer :$preparationId />
+    </x-slot:footer>
     @if ($officer)
         <x-slot:header-actions>
             <details class="app-account" id="app-account">

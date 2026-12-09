@@ -76,26 +76,47 @@ class OfficerAdministrationTest extends TestCase
         config(['release.branch' => 'release-check', 'release.revision' => $commit, 'release.indicator' => false]);
         $this->actingAs($this->officer()->fill(['name' => 'Synthetic Officer']));
 
-        config(['app.env' => 'stage']);
+        $this->app->instance('env', 'stage');
+        config(['app.env' => 'stage', 'release.preparation_id' => null]);
         $stage = $this->get('/admin')->assertOk()
             ->assertSee('Synthetic Officer')
             ->assertSee('id="app-account"', escape: false)
             ->assertSeeInOrder(['TG Signup</a>', 'Administration</a>'], escape: false)
-            ->assertSee('app-footer-environment app-environment-staging', escape: false)
+            ->assertSee('app-footer-environment app-environment-stage', escape: false)
             ->assertSee('Stage Testing')
             ->assertDontSee('Manage access');
 
         $document = new \DOMDocument;
         $document->loadHTML($stage->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
-        $copy = (new \DOMXPath($document))->evaluate('string(//*[@data-copy-release]/@data-copy-release)');
-        $this->assertSame("Repository = tabletopgaymers/signup\nBranch = release-check\nCommit = $commit\nShort commit = aaaaaaa", $copy);
+        $xpath = new \DOMXPath($document);
+        $copy = $xpath->evaluate('string(//footer//*[@data-release-footer]//button[@aria-label="Copy Git version information"]/@data-release-copy)');
+        $expected = "Git Repo: tabletopgaymers/signup\nBranch: release-check\nCommit: $commit\nShort: aaaaaaa";
+        $this->assertSame($expected, $copy);
+        $stage->assertDontSee('Copy Preparation ID');
 
+        $preparation = str_repeat('c2', 16);
+        config(['release.preparation_id' => $preparation]);
+        $prepared = $this->get('/admin')->assertOk()->assertSee('app-footer-with-preparation', escape: false);
+        $document->loadHTML($prepared->getContent(), LIBXML_NOERROR | LIBXML_NOWARNING | LIBXML_NONET);
+        $xpath = new \DOMXPath($document);
+        $this->assertSame($preparation, $xpath->evaluate('string(//footer//button[@aria-label="Copy Preparation ID"]/@data-release-copy)'));
+        $this->assertSame("$expected\nPreparation ID: $preparation", $xpath->evaluate('string(//footer//button[@aria-label="Copy Git version information"]/@data-release-copy)'));
+
+        $this->app->instance('env', 'production');
         config(['app.env' => 'production']);
         $this->get('/admin/registrations')->assertOk()
             ->assertSee('release-check · aaaaaaa')
             ->assertSee('Synthetic Officer')
             ->assertDontSee('app-footer-environment', escape: false)
-            ->assertDontSee('Stage Testing');
+            ->assertDontSee('Stage Testing')
+            ->assertDontSee('Copy Preparation ID');
+
+        $this->app->instance('env', 'development');
+        config(['app.env' => 'development']);
+        $this->get('/admin')->assertOk()
+            ->assertSee('app-footer-environment app-environment-development', escape: false)
+            ->assertSee('release-check · aaaaaaa')
+            ->assertDontSee('Copy Preparation ID');
     }
 
     public function test_role_changes_recheck_the_database_and_preserve_the_fixed_administrator(): void
