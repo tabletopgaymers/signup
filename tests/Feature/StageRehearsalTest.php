@@ -140,6 +140,12 @@ class StageRehearsalTest extends TestCase
         $connection->shouldReceive('selectOne')->once()->with('select database() as active_schema', [], false)
             ->andReturn((object) ['active_schema' => 'other_stage']);
         $this->assertFalse(app(StageRehearsal::class)->connectedStageWriter($connection));
+        $deployConnection = Mockery::mock(Connection::class);
+        $deployConnection->shouldReceive('getDriverName')->once()->andReturn('mariadb');
+        $deployConnection->shouldReceive('getDatabaseName')->once()->andReturn('deploy_signup_stage');
+        $deployConnection->shouldReceive('selectOne')->once()->with('select database() as active_schema', [], false)
+            ->andReturn((object) ['active_schema' => 'deploy_signup_stage']);
+        $this->assertTrue(app(StageRehearsal::class)->connectedStageWriter($deployConnection));
         $this->partialMock(StageRehearsal::class)->shouldReceive('connectedStageWriter')->andReturn(true);
         $this->assertTrue(WinnerMail::enabled());
         foreach ([str_repeat('a', 32), 'invalid-preparation'] as $preparation) {

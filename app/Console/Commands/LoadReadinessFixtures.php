@@ -36,7 +36,9 @@ class LoadReadinessFixtures extends Command
             $profile = $this->argument('profile');
             $schema = $this->option('database');
             $stage = $profile === 'stage';
-            if (($stage ? 'signup_stage' : (ReadinessTarget::SCHEMAS[$profile] ?? false)) !== $schema) {
+            $matchesSchema = $stage ? in_array($schema, StageRehearsal::DATABASES, true)
+                : (ReadinessTarget::SCHEMAS[$profile] ?? false) === $schema;
+            if (! $matchesSchema) {
                 throw new RuntimeException('Choose a rehearsal profile and its exact disposable schema.');
             }
             $run = $this->option('run-tag');
