@@ -1,6 +1,6 @@
 # Live Stage Signup rehearsal
 
-Use the in-place activation and reservation approved by Owl and Odin. Record the live full SHA from `/release-info`, the connected writer schema `signup_stage`, and the reservation before any fixture load. Retain the prior Stage rows. Keep Microsoft and Turnstile bypasses off, Mailchimp disabled, retention grants empty, and global schedulers stopped. Use the exact reserved Preview and the approved AI Signup Chrome profile for browser cases.
+Use the in-place activation and reservation approved by Owl and Odin. Record the live full SHA from `/release-info`, the connected writer schema `deploy_signup_stage`, and the reservation before any fixture load. Retain the prior Stage rows. Keep Microsoft and Turnstile bypasses off, Mailchimp disabled, retention grants empty, and global schedulers stopped. Use the exact reserved Preview and the approved AI Signup Chrome profile for browser cases.
 
 ## Additive fixtures
 
@@ -19,11 +19,11 @@ TEST_MODE_MICROSOFT=false
 TEST_MODE_TURNSTILE=false
 ```
 
-Use the frozen `sample-250.csv` SHA-256 `8236a0da81750f37a6abbf627c6449f7241bfbb8d812a7c19166183d2fc1d885`. Choose a UTC anchor at or before now with Main open in Chicago and the expected setup timestamp clear of other events. Run the first command without `--apply`. Then run it once with `--apply` and retain the JSON manifest. The reservation and run supplied on the command line must match the independent effective config. The write verifies the configured and connected Stage writer, inserts all fixtures in one transaction, and rejects a reused event tag or fixture cohort.
+Use the frozen `sample-250.csv` SHA-256 `8236a0da81750f37a6abbf627c6449f7241bfbb8d812a7c19166183d2fc1d885`. Choose a UTC anchor at or before now with Main open in Chicago and the expected setup timestamp clear of other events. Run the first command without `--apply`. Then run it once with `--apply` and retain the JSON manifest. The reservation and run supplied on the command line must match the independent effective config. The dry run validates the requested schema and fixture inputs offline. The write requires the CLI target, configured database and connected writer to agree on `deploy_signup_stage`, inserts all fixtures in one transaction, and rejects a reused event tag or fixture cohort.
 
 ```bash
-php artisan readiness:fixtures stage --database=signup_stage --run-tag="$run" --reservation="$reservation" --anchor="$anchor" --csv="$csv"
-php artisan readiness:fixtures stage --database=signup_stage --run-tag="$run" --reservation="$reservation" --anchor="$anchor" --csv="$csv" --apply
+php artisan readiness:fixtures stage --database=deploy_signup_stage --run-tag="$run" --reservation="$reservation" --anchor="$anchor" --csv="$csv"
+php artisan readiness:fixtures stage --database=deploy_signup_stage --run-tag="$run" --reservation="$reservation" --anchor="$anchor" --csv="$csv" --apply
 ```
 
 Expect 5 new events, 275 registrations, 268 entries and no new jobs. Main starts with 266 entries and 264 eligible addresses. In the ordinary manager UI, disable and re-enable Main. Expect exactly `legacy-setup` and `selected-main` to gain Main associations, for 268 Main entries and 266 eligible addresses. Enable Overlap and expect `selected-other` to join its one existing entry. Check zero associations to pre-existing registrations. Create a current-day event named `rehearsal-<run>-browser` through manager CRUD, initially disabled. Enable it and verify zero preloaded entries before the browser cases.
@@ -32,7 +32,7 @@ Use approved real Entra accounts. An ordinary officer can draw and export, while
 
 ## Capture and draws
 
-Populate the allowlist with the exact event IDs approved for capture after event setup. Save the settings only through the approved Stage lane. Use `WINNER_MAIL_TRANSPORT=smtp`, `WINNER_MAIL_QUEUE=signup-stage-<run>`, and `SIGNUP_STAGE_CAPTURE_ENABLED=true`. Use authenticated implicit TLS to `smtp-testmail.tabletopgaymers.org:1025` with no URL or TLS verification override. The default queue setting stays as configured. Web and worker verify that the configured and connected writer both use `signup_stage` and share the database queue's `jobs` table. Every candidate address and final SMTP recipient must match the exact saved fixture or browser attempt.
+Populate the allowlist with the exact event IDs approved for capture after event setup. Save the settings only through the approved Stage lane. Use `WINNER_MAIL_TRANSPORT=smtp`, `WINNER_MAIL_QUEUE=signup-stage-<run>`, and `SIGNUP_STAGE_CAPTURE_ENABLED=true`. Use authenticated implicit TLS to `smtp-testmail.tabletopgaymers.org:1025` with no URL or TLS verification override. The default queue setting stays as configured. Web and worker verify that the configured and connected writer both use `deploy_signup_stage` and share the database queue's `jobs` table. Every candidate address and final SMTP recipient must match the exact saved fixture or browser attempt.
 
 Before starting any worker, verify its queue name, writer and table. For each runnable row on that queue, inspect the Laravel handler and command class, notification ID and expected attempt against the saved run-owned event, winner and exact synthetic address. Check for unexpected rows, reservations or duplicate attempts and stop if the inventory does not match. Keep the global scheduler and all other queue consumers stopped. Drain only the reviewed queue with an explicitly scoped worker under the operator's approved controls.
 

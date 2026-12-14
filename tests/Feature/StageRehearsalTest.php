@@ -16,6 +16,7 @@ use Illuminate\Database\Connection;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Mail\Message;
 use Illuminate\Mail\SentMessage;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\Queue;
@@ -44,13 +45,40 @@ class StageRehearsalTest extends TestCase
         ]);
     }
 
+    public function test_fixture_target_requires_the_deploy_schema_on_the_configured_and_actual_writer(): void
+    {
+        $writer = Mockery::mock(Connection::class);
+        $writer->shouldReceive('getDriverName')->times(3)->andReturn('mariadb');
+        $writer->shouldReceive('getDatabaseName')->times(3)->andReturn('signup_stage', 'deploy_signup_stage', 'deploy_signup_stage');
+        $writer->shouldReceive('selectOne')->twice()->with('select database() as active_schema', [], false)
+            ->andReturn((object) ['active_schema' => 'signup_stage'], (object) ['active_schema' => 'deploy_signup_stage']);
+        $original = DB::getFacadeRoot();
+        try {
+            DB::shouldReceive('connection')->times(3)->andReturn($writer);
+            $verify = fn () => StageRehearsal::verifyFixtureTarget('deploy_signup_stage', 'a--b-', 'fixture-reservation');
+            $this->assertThrows($verify, \RuntimeException::class, 'configured and connected Stage writer');
+            $this->assertThrows($verify, \RuntimeException::class, 'configured and connected Stage writer');
+            $verify();
+        } finally {
+            DB::swap($original);
+        }
+        $this->assertDatabaseEmpty('events');
+        $this->assertDatabaseEmpty('registrations');
+    }
+
     public function test_stage_loader_and_live_edit_refuse_outside_the_verified_cohort(): void
     {
-        $arguments = ['profile' => 'stage', '--database' => 'signup_stage', '--run-tag' => 'a--b-', '--reservation' => 'wrong'];
+        $arguments = ['profile' => 'stage', '--database' => 'deploy_signup_stage', '--run-tag' => 'a--b-', '--reservation' => 'wrong'];
         $this->artisan('readiness:fixtures', $arguments)->expectsOutputToContain('matching configured run and reservation')->assertFailed();
         $arguments['--reservation'] = 'fixture-reservation';
+        foreach (['signup_stage', 'other_stage'] as $wrong) {
+            $this->artisan('readiness:fixtures', ['--database' => $wrong, '--apply' => true] + $arguments)
+                ->expectsOutputToContain('exact disposable schema')->assertFailed();
+        }
+        $this->assertDatabaseEmpty('events');
+        $this->assertDatabaseEmpty('registrations');
         try {
-            StageRehearsal::verifyFixtureTarget('signup_stage', 'a--b-', 'fixture-reservation');
+            StageRehearsal::verifyFixtureTarget('deploy_signup_stage', 'a--b-', 'fixture-reservation');
             $this->fail('The Stage schema guard accepted SQLite.');
         } catch (\RuntimeException $error) {
             $this->assertStringContainsString('configured and connected Stage writer', $error->getMessage());
@@ -136,7 +164,7 @@ class StageRehearsalTest extends TestCase
         $this->assertFalse(WinnerMail::enabled(), 'An actual SQLite writer must be refused.');
         $connection = Mockery::mock(Connection::class);
         $connection->shouldReceive('getDriverName')->once()->andReturn('mysql');
-        $connection->shouldReceive('getDatabaseName')->once()->andReturn('signup_stage');
+        $connection->shouldReceive('getDatabaseName')->once()->andReturn('deploy_signup_stage');
         $connection->shouldReceive('selectOne')->once()->with('select database() as active_schema', [], false)
             ->andReturn((object) ['active_schema' => 'other_stage']);
         $this->assertFalse(app(StageRehearsal::class)->connectedStageWriter($connection));
@@ -147,7 +175,7 @@ class StageRehearsalTest extends TestCase
             $this->assertFalse(WinnerMail::enabled());
             $this->assertNull(StageRehearsal::run());
             $this->artisan('readiness:fixtures', [
-                'profile' => 'stage', '--database' => 'signup_stage',
+                'profile' => 'stage', '--database' => 'deploy_signup_stage',
                 '--run-tag' => 'a--b-', '--reservation' => 'fixture-reservation',
             ])->expectsOutputToContain('matching configured run and reservation')->assertFailed();
         }

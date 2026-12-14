@@ -14,6 +14,8 @@ use RuntimeException;
 
 class StageRehearsal
 {
+    public const DATABASE = 'deploy_signup_stage';
+
     public static function run(): ?string
     {
         $run = config('stage-rehearsal.run');
@@ -218,12 +220,12 @@ class StageRehearsal
     {
         if (self::run() === null || ! hash_equals(self::requiredRun(), (string) $run)
             || ! hash_equals((string) config('stage-rehearsal.reservation'), (string) $reservation)
-            || $database !== 'signup_stage' || config('services.mailchimp.enabled') === true
+            || $database !== self::DATABASE || config('services.mailchimp.enabled') === true
             || config('winner-mail.transport') !== 'disabled' || self::captureRequested()) {
             throw new RuntimeException('Stage fixture settings, reservation, or disabled provider gate did not match.');
         }
         if (! app(self::class)->connectedStageWriter(DB::connection())) {
-            throw new RuntimeException('The configured and connected Stage writer must both be signup_stage.');
+            throw new RuntimeException('The configured and connected Stage writer must both match the requested rehearsal database.');
         }
     }
 
@@ -231,8 +233,8 @@ class StageRehearsal
     public function connectedStageWriter(Connection $writer): bool
     {
         return in_array($writer->getDriverName(), ['mariadb', 'mysql'], true)
-            && $writer->getDatabaseName() === 'signup_stage'
-            && $writer->selectOne('select database() as active_schema', [], false)?->active_schema === 'signup_stage';
+            && $writer->getDatabaseName() === self::DATABASE
+            && $writer->selectOne('select database() as active_schema', [], false)?->active_schema === self::DATABASE;
     }
 
     private static function requiredRun(): string
