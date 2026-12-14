@@ -145,6 +145,115 @@ class EventGiveawayTest extends TestCase
         Http::assertSentCount(1);
     }
 
+    public function test_fresh_hero_and_qr_links_ignore_prior_answers_and_unsigned_flash_cannot_resume(): void
+    {
+        $ordinary = $this->registrationAttemptFrom($this->get('/?source=pin'));
+        $this->post('/registrations', $ordinary + ['first_name' => 'Previous', 'comments' => 'Old notes'])
+            ->assertSessionHasErrors('email');
+        $fresh = $this->get('/?source=hero')->assertOk()->assertViewHas('heroEntry', true)
+            ->assertViewHas('newsletter', true)->assertDontSee('Previous')->assertDontSee('Old notes')
+            ->assertDontSee('Please review the following fields');
+        $hero = $this->registrationAttemptFrom($fresh) + ['hero_entry' => '1'];
+        $this->assertNotSame($ordinary['submission_attempt_id'], $hero['submission_attempt_id']);
+        $this->post('/registrations', $hero + ['first_name' => 'Unrelated'])->assertSessionHasErrors('email');
+        $qr = $this->get('/?source=pin')->assertViewHas('selectedSource', 'pin')
+            ->assertViewHas('heroEntry', false)->assertDontSee('Unrelated');
+        $this->assertNotSame($hero['submission_attempt_id'], $qr->viewData('attemptId'));
+
+        $forged = $ordinary + ['hero_entry' => '1', 'email' => 'unrelated@example.test'];
+        $clean = $this->withSession(['_old_input' => $forged])->get('/')->assertViewHas('heroEntry', false)
+            ->assertDontSee('unrelated@example.test');
+        $this->assertNotSame($ordinary['submission_attempt_id'], $clean->viewData('attemptId'));
+        Http::assertNothingSent();
+    }
+
+    public function test_signed_hero_entry_survives_validation_and_freezes_generic_credit_separately_from_entry(): void
+    {
+        config(['services.hero.capture_enabled' => true]);
+        $this->travelTo(CarbonImmutable::parse('2026-12-14 16:00:00.123456', 'UTC'));
+        $event = $this->saveEvent('Sample Con', '2026-12-14', '2026-12-14', true);
+        $form = $this->get('/?source=hero')->assertOk()->assertSee('name="hero_entry" value="1"', false);
+        $attempt = $this->registrationAttemptFrom($form);
+        $this->post('/registrations', $attempt)->assertStatus(419);
+        $this->post('/registrations', $attempt + ['hero_entry' => '1'])->assertSessionHasErrors('email');
+        $this->assertDatabaseEmpty('registration_responses');
+        $retry = $this->get('/')->assertViewHas('heroEntry', true);
+        $this->assertSame($attempt, $this->registrationAttemptFrom($retry));
+        $answers = $attempt + $this->answers() + [
+            'hero_entry' => '1', 'source_key' => 'pin', 'giveaway_choice' => (string) $event->id,
+        ];
+        $this->post('/registrations', $answers)->assertStatus(303);
+        $this->post('/registrations', $answers)->assertStatus(303);
+        $this->assertDatabaseCount('registration_responses', 1);
+        $this->assertDatabaseCount('giveaway_entries', 1);
+        $event->update(['name' => 'Renamed']);
+        $response = Registration::sole()->response;
+        $this->assertSame([$event->id, 'Sample Con'], [$response->giveaway_event_id, $response->giveaway_event_name]);
+        $this->assertTrue(Str::isUuid($response->hero_request_id));
+        $this->assertStringNotContainsString('avery@example.test', $response->getRawOriginal('hero_payload'));
+        $this->assertSame([
+            'email_address' => 'avery@example.test', 'first_name' => 'Avery', 'last_name' => 'Sample',
+            'event_id' => 0, 'event_name' => 'Ribbon registration', 'accepted_at' => '2026-12-14T16:00:00.123456Z',
+            'dry_run' => false,
+        ], $response->hero_payload);
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertSentCount(1);
+    }
+
+    public function test_ordinary_credit_uses_final_answers_and_only_active_nonretired_events(): void
+    {
+        $this->travelTo(CarbonImmutable::parse('2026-12-14 16:00:00', 'UTC'));
+        $first = $this->saveEvent('First', '2026-12-14', '2026-12-14', true);
+        $second = $this->saveEvent('Second', '2026-12-14', '2026-12-14', false);
+        $past = $this->saveEvent('Past', '2026-12-13', '2026-12-13', false);
+        $submit = function (Event $referral, string $choice = '0') {
+            $form = $this->get('/?convention=first')->assertViewHas('heroEntry', false);
+            $attempt = $this->registrationAttemptFrom($form);
+            $this->post('/registrations', $attempt + $this->answers() + [
+                'referral' => (string) $referral->id, 'giveaway_choice' => $choice,
+            ])->assertStatus(303);
+
+            return Registration::latest('id')->firstOrFail()->response;
+        };
+
+        $this->assertNull($submit($first));
+        config(['services.hero.capture_enabled' => true]);
+        $ordinary = $this->registrationAttemptFrom($this->get('/'));
+        $this->post('/registrations', $ordinary + ['hero_entry' => '1'])->assertStatus(419);
+        $this->assertSame($first->id, $submit($second, (string) $first->id)->hero_event_id);
+        $credit = $submit($second);
+        $this->assertSame($second->id, $credit->hero_event_id);
+        $this->assertNull($credit->giveaway_event_id);
+        $this->assertSame(0, $submit($past)->hero_event_id);
+        $first->forceFill(['retired_at' => now()])->save();
+        $sole = $submit($first);
+        $this->assertSame($second->id, $sole->hero_event_id);
+        $this->assertNotSame($credit->hero_request_id, $sole->hero_request_id);
+        $second->update(['name' => 'Renamed']);
+        $this->assertSame('Second', $credit->refresh()->hero_payload['event_name']);
+        $this->assertDatabaseCount('giveaway_entries', 1);
+        $this->assertDatabaseEmpty('jobs');
+    }
+
+    public function test_local_midnight_and_later_backfill_cannot_change_accepted_credit(): void
+    {
+        config(['services.hero.capture_enabled' => true]);
+        $input = $this->eventInput('Central', '2026-12-14', '2026-12-14', false, 'America/Chicago');
+        $event = app(SaveEvent::class)->handle(null, $input);
+        foreach (['05:59:59.999999' => 0, '06:00:00.000000' => $event->id] as $time => $expected) {
+            $this->travelTo(CarbonImmutable::parse('2026-12-14 '.$time, 'UTC'));
+            $this->post('/registrations', $this->registrationAttemptFrom($this->get('/')) + $this->answers())
+                ->assertStatus(303);
+            $this->assertSame($expected, Registration::latest('id')->firstOrFail()->response->hero_event_id);
+        }
+        $this->travelTo(CarbonImmutable::parse('2026-12-14 07:00:00', 'UTC'));
+        app(SaveEvent::class)->handle($event, [...$input, 'start_date' => '2026-12-13', 'giveaway_enabled' => true]);
+        $this->assertDatabaseCount('giveaway_entries', 2);
+        $first = Registration::oldest('id')->firstOrFail()->response;
+        $this->assertSame(0, $first->hero_event_id);
+        $this->assertNull($first->giveaway_event_id);
+    }
+
     public function test_legacy_forms_omit_the_giveaway_and_cannot_add_an_unsigned_answer(): void
     {
         $this->travelTo(CarbonImmutable::parse('2026-11-28 16:00:00', 'UTC'));

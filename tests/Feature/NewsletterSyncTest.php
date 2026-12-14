@@ -289,7 +289,7 @@ class NewsletterSyncTest extends TestCase
     public function test_queue_insert_failure_rolls_back_all_registration_writes_and_allows_a_retry(): void
     {
         Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register'])]);
-        config(['queue.connections.database.after_commit' => true]);
+        config(['queue.connections.database.after_commit' => true, 'services.hero.capture_enabled' => true]);
         $event = new Event([
             'name' => 'Fixture', 'start_date' => today('UTC')->toDateString(),
             'stop_date' => today('UTC')->toDateString(), 'timezone' => 'UTC',
@@ -315,12 +315,12 @@ class NewsletterSyncTest extends TestCase
             DB::unprepared('DROP TRIGGER reject_newsletter_job');
         }
 
-        foreach (['registrations', 'giveaway_entries', 'newsletter_syncs', 'jobs'] as $table) {
+        foreach (['registrations', 'registration_responses', 'giveaway_entries', 'newsletter_syncs', 'jobs'] as $table) {
             $this->assertDatabaseEmpty($table);
         }
 
         app(SubmitRegistration::class)->handle($attemptId, $answers);
-        foreach (['registrations', 'giveaway_entries', 'newsletter_syncs', 'jobs'] as $table) {
+        foreach (['registrations', 'registration_responses', 'giveaway_entries', 'newsletter_syncs', 'jobs'] as $table) {
             $this->assertDatabaseCount($table, 1);
         }
 

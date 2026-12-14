@@ -31,6 +31,10 @@ return [
         'secret_key' => env('TURNSTILE_SECRET_KEY'),
     ],
 
+    'hero' => [
+        'capture_enabled' => env('SIGNUP_RESPONSE_CAPTURE_ENABLED', false),
+    ],
+
     'mailchimp' => [
         'enabled' => env('MAILCHIMP_ENABLED', false),
         'api_key' => env('MAILCHIMP_API_KEY'),

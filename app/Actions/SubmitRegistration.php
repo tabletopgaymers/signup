@@ -6,6 +6,7 @@ use App\Jobs\SyncNewsletterContact;
 use App\Models\Event;
 use App\Models\NewsletterSync;
 use App\Models\Registration;
+use App\Models\RegistrationResponse;
 use App\Models\User;
 use App\Services\TurnstileVerification;
 use App\Support\StageRehearsal;
@@ -19,7 +20,7 @@ class SubmitRegistration
     public function __construct(private TurnstileVerification $turnstile) {}
 
     /** Accept an unsaved, validated attempt while the registration route holds the session lock. */
-    public function handle(string $attemptId, array $answers, ?User $officer = null): Registration
+    public function handle(string $attemptId, array $answers, ?User $officer = null, bool $heroEntry = false): Registration
     {
         $email = $answers['email'];
         $emailKey = Str::lower($email);
@@ -32,7 +33,7 @@ class SubmitRegistration
             $this->turnstile->verify($answers['cf-turnstile-response'] ?? null);
         }
 
-        return DB::transaction(function () use ($attemptId, $answers, $browserCase, $emailKey): Registration {
+        return DB::transaction(function () use ($attemptId, $answers, $browserCase, $emailKey, $heroEntry): Registration {
             $answer = isset($answers['giveaway_answer']) ? (bool) $answers['giveaway_answer'] : null;
             $event = null;
             if ($browserCase !== null || $answer !== true) {
@@ -76,6 +77,8 @@ class SubmitRegistration
                     'retroactive' => false,
                 ]);
             }
+
+            RegistrationResponse::capture($registration, $event, $heroEntry);
 
             if ($browserCase === null && $registration->newsletter && config('services.mailchimp.enabled') === true) {
                 $sync = NewsletterSync::record($registration);

@@ -25,6 +25,10 @@
         <input type="hidden" name="submission_attempt_signature" value="{{ $attemptSignature }}">
         <input type="hidden" name="giveaway_shown" value="{{ $giveawayShown }}">
 
+        @if ($heroEntry)
+            <input type="hidden" name="hero_entry" value="1">
+        @endif
+
         <div class="name-fields">
             <x-registrations.text-field name="first_name" label="First name" autocomplete="given-name" :maxlength="100" required />
             <x-registrations.text-field name="last_name" label="Last name" autocomplete="family-name" :maxlength="100" required />

@@ -4,6 +4,7 @@ namespace App\Http\Controllers;
 
 use App\Actions\PruneRecords;
 use App\Models\Event;
+use App\Models\RegistrationResponse;
 use App\Support\Csv;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -37,7 +38,9 @@ class RecordPruningController extends Controller
             fputcsv($file, ['Record group', 'Record ID', 'Details'], escape: '', eol: "\r\n");
             foreach ($review['rows'] as $group => $rows) {
                 foreach ($rows as $row) {
-                    $details = Arr::except($row->getAttributes(), ['id', 'email_key', 'fingerprint', 'queue_token', 'claim_token', 'submission_attempt_id']);
+                    $details = $row instanceof RegistrationResponse
+                        ? $row->only(['registration_id', 'settled_at'])
+                        : Arr::except($row->getAttributes(), ['id', 'email_key', 'fingerprint', 'queue_token', 'claim_token', 'submission_attempt_id']);
                     fputcsv($file, [$group, $row->id, Csv::spreadsheetText(json_encode($details, JSON_THROW_ON_ERROR))], escape: '', eol: "\r\n");
                 }
             }

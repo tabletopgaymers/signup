@@ -8,6 +8,7 @@ use App\Models\GiveawayEntry;
 use App\Models\GiveawayWinner;
 use App\Models\NewsletterSync;
 use App\Models\Registration;
+use App\Models\RegistrationResponse;
 use App\Models\RetentionAudit;
 use App\Models\User;
 use App\Models\WinnerNotification;
@@ -70,7 +71,7 @@ class PruneRecords
                 $selection['event']->final_draw_id = null;
                 $selection['event']->save();
             }
-            foreach (['Attempts', 'Notifications', 'Winners', 'Draws', 'Entries', 'Registrations'] as $group) {
+            foreach (['Attempts', 'Notifications', 'Winners', 'Draws', 'Entries', 'Responses', 'Registrations'] as $group) {
                 foreach ($rows[$group] as $record) {
                     $record->delete();
                 }
@@ -109,6 +110,7 @@ class PruneRecords
             $this->reject('A selected registration is missing. Review a fresh selection.');
         }
 
+        $responses = $this->rows(RegistrationResponse::whereIn('registration_id', $ids));
         $entries = $this->rows(GiveawayEntry::where(fn ($query) => $query->whereIn('registration_id', $ids)
             ->when($event, fn ($query) => $query->orWhere('event_id', $eventId))));
         $draws = $event === null ? new Collection : $this->rows($event->giveawayDraws()->getQuery());
@@ -122,6 +124,9 @@ class PruneRecords
             ->where('newsletter', true)->whereNotIn('id', $ids));
 
         $blockers = [];
+        if ($responses->contains(fn ($response) => $response->settled_at === null)) {
+            $blockers[] = 'Registration response work is unresolved. Reconcile it before removing the records.';
+        }
         if ($event !== null && ($entries->contains(fn ($entry) => $entry->event_id !== $eventId)
             || array_diff($ids, $entries->pluck('registration_id')->all()) !== [])) {
             $this->reject('Retirement may delete only selected registrations linked solely to this giveaway.');
@@ -150,7 +155,7 @@ class PruneRecords
 
         [$syncChanges, $newsletterPlan] = $this->newsletterChanges($syncs, $retained, $registrations, $blockers);
         $rows = [
-            'Registrations' => $registrations, 'Entries' => $entries, 'Draws' => $draws, 'Winners' => $winners,
+            'Registrations' => $registrations, 'Responses' => $responses, 'Entries' => $entries, 'Draws' => $draws, 'Winners' => $winners,
             'Notifications' => $notifications, 'Attempts' => $attempts, 'Newsletter work' => $syncs,
         ];
         // The independent retirement marker can change between confirmation transactions without changing the reviewed data.

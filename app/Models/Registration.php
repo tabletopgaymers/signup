@@ -7,6 +7,7 @@ use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
+use Illuminate\Database\Eloquent\Relations\HasOne;
 
 class Registration extends Model
 {
@@ -41,6 +42,11 @@ class Registration extends Model
     public static function currentSourceKey(mixed $source): ?string
     {
         return $source === 'talked-with-volunteer' ? 'volunteer' : (is_string($source) ? $source : null);
+    }
+
+    public function response(): HasOne
+    {
+        return $this->hasOne(RegistrationResponse::class);
     }
 
     public function referralEvent(): BelongsTo

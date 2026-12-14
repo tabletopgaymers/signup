@@ -7,6 +7,7 @@ use App\Actions\SaveEvent;
 use App\Models\Event;
 use App\Models\NewsletterSync;
 use App\Models\Registration;
+use App\Models\RegistrationResponse;
 use App\Models\User;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -60,6 +61,40 @@ class RecordRetentionTest extends TestCase
         $this->assertModelMissing($selected);
         $this->assertModelExists($unselected);
         $this->assertDatabaseHas('retention_audits', ['actor_id' => $actor->id, 'operation' => 'prune']);
+    }
+
+    public function test_pruning_binds_response_settlement_without_exporting_private_inputs(): void
+    {
+        $this->actingAs($actor = $this->officer());
+        $record = $this->registration();
+        config([
+            'retention.prune.'.$actor->id => ['registrations' => [$record->id, $record->id]],
+            'services.hero.capture_enabled' => true,
+        ]);
+        foreach (['stage', 'production'] as $environment) {
+            $this->app->instance('env', $environment);
+            RegistrationResponse::capture($record, null, false);
+            $this->assertDatabaseEmpty('registration_responses');
+        }
+        $this->app->instance('env', 'testing');
+        RegistrationResponse::capture($record, null, false);
+        $response = $record->response;
+        $response->settled_at = null;
+        $response->save();
+        $path = '/admin/retention';
+        $blocked = $this->reviewed($path, (string) $record->id);
+        $this->download($path, $blocked)->assertSee('Responses')
+            ->assertDontSee($response->hero_request_id)->assertDontSee('hero_payload');
+        $this->post($path.'/confirm', $blocked)->assertSessionHasErrors('selection');
+        $this->assertModelExists($response);
+        $response->settled_at = now();
+        $response->save();
+        $this->post($path.'/download', $blocked)->assertSessionHasErrors('selection');
+        $allowed = $this->reviewed($path, (string) $record->id);
+        $this->download($path, $allowed);
+        $this->post($path.'/confirm', $allowed)->assertStatus(303);
+        $this->assertModelMissing($response);
+        $this->assertModelMissing($record);
     }
 
     public function test_frozen_pool_and_claimed_newsletter_are_preserved(): void

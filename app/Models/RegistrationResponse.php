@@ -1,0 +1,64 @@
+<?php
+
+namespace App\Models;
+
+use Illuminate\Database\Eloquent\Model;
+use Illuminate\Support\Str;
+
+class RegistrationResponse extends Model
+{
+    public $timestamps = false;
+
+    protected $dateFormat = 'Y-m-d H:i:s.u';
+
+    protected $hidden = ['hero_payload', 'hero_request_id'];
+
+    protected function casts(): array
+    {
+        return ['hero_payload' => 'encrypted:array', 'settled_at' => 'immutable_datetime'];
+    }
+
+    /** SubmitRegistration holds the selected event or calendar lock. No delivery is scheduled for local captures. */
+    public static function capture(Registration $registration, ?Event $giveaway, bool $heroEntry): void
+    {
+        if (! app()->environment('local', 'testing') || config('services.hero.capture_enabled') !== true) {
+            return;
+        }
+
+        $event = $heroEntry ? null : ($giveaway ?? self::attribution($registration));
+        $response = new self;
+        $response->hero_request_id = (string) Str::uuid();
+        $response->origin = app()->environment();
+        $response->hero_target = 'https://tg-hero.test';
+        $response->transport = 'capture-only';
+        $response->hero_event_id = $event?->id ?? 0;
+        $response->hero_payload = [
+            'email_address' => $registration->email,
+            'first_name' => $registration->first_name,
+            'last_name' => $registration->last_name,
+            'event_id' => $response->hero_event_id,
+            'event_name' => $event?->name ?? 'Ribbon registration',
+            'accepted_at' => $registration->accepted_at->toISOString(),
+            'dry_run' => false,
+        ];
+        $response->giveaway_event_id = $giveaway?->id;
+        $response->giveaway_event_name = $giveaway?->name;
+        $response->settled_at = $registration->accepted_at;
+        $registration->response()->save($response);
+    }
+
+    private static function attribution(Registration $registration): ?Event
+    {
+        $active = Event::activeAt($registration->accepted_at)->whereNull('retired_at');
+        if ($registration->referral_event_id !== null) {
+            $referral = (clone $active)->find($registration->referral_event_id);
+            if ($referral !== null) {
+                return $referral;
+            }
+        }
+
+        $events = $active->limit(2)->get();
+
+        return $events->count() === 1 ? $events->first() : null;
+    }
+}

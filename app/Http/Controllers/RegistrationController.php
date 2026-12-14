@@ -15,17 +15,25 @@ use Illuminate\Http\Response;
 use Illuminate\Support\Facades\Cache;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
+use Illuminate\Support\ViewErrorBag;
 use Symfony\Component\HttpKernel\Exception\TooManyRequestsHttpException;
 
 class RegistrationController extends Controller
 {
     public function create(Request $request, TurnstileVerification $turnstile): Response
     {
-        $retry = $request->session()->hasOldInput();
-        $previousAttempt = $request->old('submission_attempt_id');
-        $attemptId = $retry && is_string($previousAttempt) && Str::isUuid($previousAttempt)
-            ? $previousAttempt
-            : (string) Str::uuid();
+        // Validation redirects to the bare form. A fresh Hero or QR link starts its own signed attempt.
+        $previousAttempt = $request->query->has('source') || $request->query->has('convention')
+            ? null
+            : $this->signedAttemptId($request, $request->old());
+        $retry = $previousAttempt !== null;
+        if (! $retry) {
+            // Blade fields read old() and the shared error bag independently of the view data.
+            $request->flush();
+            view()->share('errors', new ViewErrorBag);
+        }
+        $attemptId = $previousAttempt ?? (string) Str::uuid();
+        $heroEntry = $retry ? $request->old('hero_entry') === '1' : $request->query('source') === 'hero';
         $source = Registration::currentSourceKey($retry ? $request->old('source_key') : $request->query('source'));
         $events = Event::orderBy('start_date', 'desc')->orderBy('name')->orderBy('id')->get();
         $openGiveaways = Event::activeAt(now('UTC'))->where('giveaway_enabled', true)->whereNull('final_draw_id')->whereNull('retired_at')
@@ -42,7 +50,8 @@ class RegistrationController extends Controller
 
         return response()->view('registrations.create', [
             'attemptId' => $attemptId,
-            'attemptSignature' => $this->signAttempt($request, $attemptId, $giveawayShown),
+            'attemptSignature' => $this->signAttempt($request, $attemptId, $giveawayShown, $heroEntry),
+            'heroEntry' => $heroEntry,
             'giveawayShown' => $giveawayShown,
             'events' => $events,
             'openGiveaways' => $openGiveaways,
@@ -58,20 +67,16 @@ class RegistrationController extends Controller
 
     public function store(Request $request, SubmitRegistration $submit): RedirectResponse
     {
-        $attemptId = $request->input('submission_attempt_id');
-        $signature = $request->input('submission_attempt_signature');
-        $giveawayShown = $request->input('giveaway_shown');
-
-        abort_unless(is_string($attemptId) && Str::isUuid($attemptId) && is_string($signature)
-            && in_array($giveawayShown, [null, '0', '1'], true)
-            && hash_equals($this->signAttempt($request, $attemptId, $giveawayShown), $signature), 419);
+        $attemptId = $this->signedAttemptId($request, $request->input());
+        abort_if($attemptId === null, 419);
+        $heroEntry = $request->input('hero_entry') === '1';
 
         $saved = Registration::where('submission_attempt_id', $attemptId)->first();
         if ($saved === null) {
             $this->throttleNewSubmission($request);
 
             // Resolve the Form Request only for a new write. A saved POST can be replayed without a fresh token.
-            $saved = $submit->handle($attemptId, app(StoreRegistrationRequest::class)->validated(), $request->user());
+            $saved = $submit->handle($attemptId, app(StoreRegistrationRequest::class)->validated(), $request->user(), $heroEntry);
         }
 
         $receipt = [];
@@ -141,12 +146,31 @@ class RegistrationController extends Controller
         }
     }
 
-    private function signAttempt(Request $request, string $attemptId, ?string $giveawayShown): string
+    /** Only trust a POST or flashed retry bound to this session and the original form choices. */
+    private function signedAttemptId(Request $request, array $input): ?string
+    {
+        $id = $input['submission_attempt_id'] ?? null;
+        $signature = $input['submission_attempt_signature'] ?? null;
+        $shown = $input['giveaway_shown'] ?? null;
+        $heroEntry = ($input['hero_entry'] ?? null) === '1';
+
+        return is_string($id) && Str::isUuid($id) && is_string($signature)
+            && in_array($shown, [null, '0', '1'], true)
+            && hash_equals($this->signAttempt($request, $id, $shown, $heroEntry), $signature)
+                ? $id : null;
+    }
+
+    private function signAttempt(Request $request, string $attemptId, ?string $giveawayShown, bool $heroEntry): string
     {
         // A form opened before Milestone 3 may still submit with the original signature.
         $message = $request->session()->token().':'.$attemptId;
         if ($giveawayShown !== null) {
             $message .= ':'.$giveawayShown;
+        }
+
+        // The dedicated quest entry is independent of the editable source and giveaway answers.
+        if ($heroEntry) {
+            $message .= ':hero';
         }
 
         return hash_hmac('sha256', $message, config('app.key'));
