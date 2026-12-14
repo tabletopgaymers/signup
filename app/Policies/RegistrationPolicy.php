@@ -12,6 +12,11 @@ class RegistrationPolicy
         return $user->isOfficer();
     }
 
+    public function recoverHero(User $user): bool
+    {
+        return app()->environment('local', 'testing') && $user->isOfficer();
+    }
+
     public function prune(User $user): bool
     {
         return RetentionGrant::for($user, 'prune') !== null;

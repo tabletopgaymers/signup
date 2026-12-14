@@ -55,6 +55,33 @@ class ResolveHeroRegistration implements ShouldQueue
         Bus::dispatch($job);
     }
 
+    /** Serialize the officer decision with the worker and commit the audit and queue row together. */
+    public function retry(int $officerId): bool
+    {
+        $item = RegistrationResponse::find($this->responseId);
+        if (! $item?->retryAvailable()) {
+            return false;
+        }
+        $email = Registration::whereKey($item->registration_id)->value('email_key');
+
+        return DB::transaction(function () use ($item, $email, $officerId) {
+            $pair = $this->unresolved($item, $email);
+            $work = $pair->first();
+            if (! $item->is($work) || ! $work->retryAvailable()
+                || $pair->whereKeyNot($work->id)->where('hero_attempts', '>', 0)->first()) {
+                return false;
+            }
+
+            $work->forceFill([
+                'hero_state' => 'pending', 'hero_retry_by' => $officerId,
+                'hero_retry_at' => now('UTC'), 'hero_retry_outcome' => 'queued',
+            ])->save();
+            self::enqueue($work);
+
+            return true;
+        }, attempts: 3);
+    }
+
     public function handle(HeroClient $client): void
     {
         if (! app()->environment('local', 'testing')) {
@@ -102,7 +129,25 @@ class ResolveHeroRegistration implements ShouldQueue
 
             return null;
         }
-        if ($now >= $work->hero_deadline) {
+        $manual = $work->hero_retry_by !== null;
+        if ($manual) {
+            // Never replay an interrupted officer attempt. The remote write may already have committed.
+            $reason = match (true) {
+                $work->hero_retry_outcome !== 'queued' => 'uncertain',
+                $now->addSeconds(10) >= $work->hero_deadline->addDays(6) => 'replay_expired',
+                ! RegistrationResponse::workEnabled(), ! app(HeroClient::class)->ready($work) => 'target_blocked',
+                $work->hero_due_at > $now => 'rate_limited',
+                ! $work->is($first) => 'predecessor',
+                default => null,
+            };
+            if ($reason !== null) {
+                $work->forceFill(['hero_state' => 'held', 'hero_claim_until' => null, 'hero_retry_outcome' => $reason])->save();
+
+                return null;
+            }
+            $work->hero_retry_outcome = 'started';
+        }
+        if (! $manual && $now >= $work->hero_deadline) {
             $work->forceFill(['hero_state' => 'held', 'hero_error' => 'deadline', 'hero_claim_until' => null])->save();
 
             return null;
@@ -124,6 +169,9 @@ class ResolveHeroRegistration implements ShouldQueue
         }
         // A backdated arrival must not race another request already sent for this pair.
         if ($pair->whereKeyNot($work->id)->where('hero_attempts', '>', 0)->first()) {
+            if ($manual) {
+                $work->hero_retry_outcome = 'acceptance_order_conflict';
+            }
             $work->forceFill(['hero_state' => 'held', 'hero_error' => 'acceptance_order_conflict'])->save();
 
             return null;
@@ -152,6 +200,9 @@ class ResolveHeroRegistration implements ShouldQueue
         $work->hero_claim_until = null;
         $work->hero_due_at = null;
         $work->hero_error = $result->error?->value;
+        if ($work->hero_retry_by !== null) {
+            $work->hero_retry_outcome = $claim->is($first) ? ($work->hero_error ?? 'complete') : 'acceptance_order_conflict';
+        }
         if (! $claim->is($first)) {
             // Preserve the original award even when the acceptance order changed during HTTP.
             $work->hero_result = $result->data();
@@ -187,7 +238,7 @@ class ResolveHeroRegistration implements ShouldQueue
                 $work->hero_error = 'retry_after_out_of_range';
             } else {
                 $work->hero_due_at = $now->addSeconds($delay);
-                if ($work->hero_due_at < $work->hero_deadline) {
+                if ($work->hero_retry_by === null && $work->hero_due_at < $work->hero_deadline) {
                     $work->hero_state = 'pending';
                     self::enqueue($work, $work->hero_due_at);
                 }

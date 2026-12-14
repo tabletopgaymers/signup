@@ -80,6 +80,20 @@ class RegistrationResponse extends Model
         }
     }
 
+    /** A reviewed hold permits one replay. Reserve time for the HTTP timeout before seven days from acceptance. */
+    public function retryAvailable(): bool
+    {
+        $now = now('UTC');
+
+        return $this->hero_state === 'held' && $this->hero_retry_by === null && $this->settled_at === null
+            && $this->hero_claim_until === null && $this->getRawOriginal('hero_result') === null
+            && $this->hero_deadline !== null && $now >= $this->hero_deadline
+            && $now->copy()->addSeconds(10) < $this->hero_deadline->addDays(6)
+            && $this->hero_due_at <= $now && in_array($this->hero_error, [
+                'deadline', 'connection_failure', 'rate_limited', 'temporarily_unavailable', 'reconciliation_required',
+            ], true) && self::workEnabled() && app(HeroClient::class)->ready($this);
+    }
+
     private static function attribution(Registration $registration): ?Event
     {
         $active = Event::activeAt($registration->accepted_at)->whereNull('retired_at');

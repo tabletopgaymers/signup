@@ -3,6 +3,7 @@
 use App\Http\Controllers\ConventionManagerController;
 use App\Http\Controllers\EventController;
 use App\Http\Controllers\GiveawayDrawController;
+use App\Http\Controllers\HeroRecoveryController;
 use App\Http\Controllers\MicrosoftSignInController;
 use App\Http\Controllers\MicrosoftTestSignInController;
 use App\Http\Controllers\RecordPruningController;
@@ -36,6 +37,10 @@ Route::prefix('admin')->name('admin.')->middleware('auth:web')->group(function (
         ->can('viewAny', Registration::class)->name('home');
     Route::get('/registrations', [RegistrationBrowseController::class, 'index'])
         ->can('viewAny', Registration::class)->name('registrations.index');
+    Route::prefix('hero-recovery')->name('hero-recovery.')->can('recoverHero', Registration::class)->group(function (): void {
+        Route::get('/', [HeroRecoveryController::class, 'index'])->name('index');
+        Route::post('/{id}', [HeroRecoveryController::class, 'retry'])->whereNumber('id')->block(15, 20)->name('retry');
+    });
     Route::get('/registrations.csv', [RegistrationBrowseController::class, 'export'])
         ->can('export', Registration::class)->name('registrations.export');
     Route::resource('events', EventController::class)->only(['index', 'create', 'store', 'edit', 'update'])

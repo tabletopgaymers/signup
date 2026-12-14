@@ -5,6 +5,7 @@ namespace Tests\Feature;
 use App\Actions\SubmitRegistration;
 use App\Jobs\ResolveHeroRegistration;
 use App\Models\RegistrationResponse;
+use App\Models\User;
 use App\Services\HeroClient;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -233,5 +234,122 @@ class HeroWorkTest extends TestCase
         $this->assertSame(0, $earlier->hero_attempts);
         $this->assertDatabaseEmpty('jobs');
         Http::assertSentCount(1);
+    }
+
+    private function officer(): User
+    {
+        $this->withoutVite();
+        config(['services.microsoft.tenant' => $tenant = (string) Str::uuid()]);
+
+        return User::factory()->create(['microsoft_tenant_id' => $tenant, 'microsoft_object_id' => (string) Str::uuid()]);
+    }
+
+    public function test_officer_reconciles_once_with_original_request_and_no_second_award(): void
+    {
+        $item = $this->submit();
+        $deadline = $item->hero_deadline;
+        $this->travel(24)->hours();
+        $this->runNext();
+        $path = '/admin/hero-recovery';
+        $post = $path.'/'.$item->id;
+        $yes = ['reconciled' => 'on'];
+        $this->post($post, $yes)->assertRedirect(route('login'));
+        $officer = $this->officer();
+        $this->actingAs(User::factory()->create());
+        $this->get($path)->assertForbidden();
+        $this->post($post, $yes)->assertForbidden();
+        $this->actingAs($officer);
+        $this->get($path)->assertOk()->assertSee('Retry once')->assertDontSee($item->hero_request_id)
+            ->assertDontSee('river@example.test');
+        $this->post($post)->assertSessionHasErrors('reconciled');
+        $this->assertDatabaseEmpty('jobs');
+        $this->post($post, $yes)->assertRedirect($path);
+        $this->post($post, $yes)->assertRedirect($path);
+        $this->assertDatabaseCount('jobs', 1);
+        $this->assertSame($officer->id, $item->refresh()->hero_retry_by);
+        $this->assertSame('queued', $item->hero_retry_outcome);
+        Http::fake([self::URL => Http::response(['hero_status' => 'registration_complete', 'xp_status' => 'already_recorded',
+            'next_step_url' => null, 'next_step_expires_at' => null], 200,
+            ['TG-Request-Id' => $item->hero_request_id, 'Cache-Control' => 'no-store'])]);
+        ResolveHeroRegistration::dispatch($item->id);
+        $this->runNext();
+        $this->runNext();
+        $this->assertSame('complete', $item->refresh()->hero_retry_outcome);
+        $this->assertEquals($deadline, $item->hero_deadline);
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $r) => $r->hasHeader('TG-Request-Id', $item->hero_request_id)
+            && $r->data() === $item->hero_payload);
+    }
+
+    public function test_officer_cannot_override_a_conflict_delay_predecessor_or_replay_expiry(): void
+    {
+        $this->actingAs($this->officer());
+        $item = $this->submit();
+        $next = $this->submit();
+        $this->travel(24)->hours();
+        $this->runNext();
+        $this->runNext();
+        $retry = fn ($row) => $this->post('/admin/hero-recovery/'.$row->id, ['reconciled' => 'on'])->assertRedirect();
+        $retry($next);
+        $item->refresh()->forceFill(['hero_error' => 'request_id_conflict'])->save();
+        $retry($item);
+        $item->forceFill(['hero_error' => 'rate_limited', 'hero_due_at' => now()->addMinute()])->save();
+        $retry($item);
+        $this->assertDatabaseEmpty('jobs');
+        $this->travel(1)->minutes();
+        $retry($item);
+        $this->assertDatabaseCount('jobs', 1);
+        $this->travel(6)->days();
+        $this->runNext();
+        $this->assertSame('replay_expired', $item->refresh()->hero_retry_outcome);
+        $retry($next);
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertNothingSent();
+    }
+
+    public function test_failed_and_interrupted_officer_attempts_never_restart_automatic_retries(): void
+    {
+        $this->actingAs($this->officer());
+        $temporary = $this->submit();
+        $interrupted = $this->submit('interrupted@example.test');
+        Http::fake([self::URL => Http::sequence()
+            ->push([], 429, ['Retry-After' => '86400'])->push([], 503)]);
+        $this->runNext();
+        $this->travel(24)->hours();
+        $this->runNext();
+        foreach ([$temporary, $interrupted] as $row) {
+            $this->post('/admin/hero-recovery/'.$row->id, ['reconciled' => 'on'])->assertRedirect();
+        }
+        $interrupted->refresh()->forceFill([
+            'hero_retry_outcome' => 'started', 'hero_claim_until' => now()->subSecond(),
+        ])->save();
+        $this->runNext();
+        $this->runNext();
+        $this->assertSame('temporarily_unavailable', $temporary->refresh()->hero_retry_outcome);
+        $this->assertSame('uncertain', $interrupted->refresh()->hero_retry_outcome);
+        foreach ([$temporary, $interrupted] as $row) {
+            $this->assertSame('held', $row->hero_state);
+            $this->assertFalse($row->retryAvailable());
+        }
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertSentCount(2);
+        Http::assertSentInOrder(array_fill(0, 2, fn (Request $request) =>
+            $request->hasHeader('TG-Request-Id', $temporary->hero_request_id) && $request->data() === $temporary->hero_payload));
+    }
+
+    public function test_operator_preview_has_only_the_fixed_synthetic_input(): void
+    {
+        Http::fake([self::URL => fn (Request $r) => Http::response([
+            'dry_run' => true, 'planned_hero_status' => 'invitation_ready', 'planned_xp_status' => 'recorded',
+            'next_step_url' => null, 'next_step_expires_at' => null,
+        ], 200, ['TG-Request-Id' => $r->header('TG-Request-Id')[0], 'Cache-Control' => 'no-store'])]);
+        $this->artisan('hero:dry-run')->expectsOutputToContain('invitation_ready')->assertSuccessful();
+        $this->app->instance('env', 'stage');
+        $this->artisan('hero:dry-run')->assertFailed();
+        Http::assertSentCount(1);
+        Http::assertSent(fn (Request $r) => $r['dry_run'] === true && $r['email_address'] === 'ribbon-preview@example.test');
+        $this->assertDatabaseEmpty('registration_responses');
+        $this->assertDatabaseEmpty('jobs');
     }
 }

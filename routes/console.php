@@ -2,9 +2,32 @@
 
 use App\Jobs\SyncNewsletterContact;
 use App\Models\NewsletterSync;
+use App\Services\HeroClient;
 use App\Services\MailchimpAudience;
 use Illuminate\Support\Facades\Artisan;
 use Illuminate\Support\Facades\Schedule;
+
+Artisan::command('hero:dry-run', function (HeroClient $client): int {
+    if (! app()->environment('local', 'testing') || ! $client->ready()) {
+        $this->error('Local Hero preview unavailable.');
+
+        return 1;
+    }
+
+    $result = $client->dryRun([
+        'email_address' => 'ribbon-preview@example.test', 'first_name' => 'River', 'last_name' => 'Example',
+        'event_id' => 0, 'event_name' => 'Ribbon registration', 'accepted_at' => now('UTC')->toISOString(),
+    ]);
+    if ($result->error !== null) {
+        $this->error('Preview failed ('.$result->error->value.').');
+
+        return 1;
+    }
+
+    $this->info('Preview only, '.$result->data()['planned_hero_status'].', '.$result->data()['planned_xp_status'].'.');
+
+    return 0;
+})->purpose('Preview Hero with a fixed synthetic ribbon registration');
 
 Artisan::command('newsletter:recover {--retry= : ID of a held newsletter sync to retry}', function (): int {
     if (config('services.mailchimp.enabled') !== true) {
