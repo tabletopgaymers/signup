@@ -77,6 +77,66 @@ class SharedDeployReleaseTest extends TestCase
         $this->get('/release-info')->assertOk()->assertJsonPath('commit', $commit);
     }
 
+    public function test_production_release_file_is_authoritative_only_when_present_in_production(): void
+    {
+        $root = sys_get_temp_dir().DIRECTORY_SEPARATOR.'signup-release-'.bin2hex(random_bytes(8));
+        $original = base_path();
+        $config = config_path('release.php');
+        $path = $root.DIRECTORY_SEPARATOR.'.tg-release.json';
+        $commit = str_repeat('ab', 20);
+        $json = '{"revision":"'.$commit.'","branch":"main"}';
+        $read = fn (array $variables = []) => $this->withVariables($variables + [
+            'APP_ENV' => 'production', 'APP_BRANCH' => 'coordinator', 'APP_REVISION' => str_repeat('c', 40),
+            'APP_RELEASE_BRANCH' => 'legacy', 'APP_RELEASE_REVISION' => str_repeat('d', 40),
+            'APP_PREPARATION_ID' => str_repeat('e', 32),
+        ], fn () => require $config);
+
+        $this->app->instance('env', 'production');
+        $assertUnavailable = function () use ($read): void {
+            $release = $read();
+            $this->assertNull($release['branch']);
+            $this->assertNull($release['revision']);
+            config(['release' => $release]);
+            $this->get('/release-info')->assertServiceUnavailable();
+        };
+
+        mkdir($root);
+        try {
+            $this->app->setBasePath($root);
+            $this->assertSame('coordinator', $read()['branch']);
+            $this->assertSame('legacy', $read(['APP_BRANCH' => null, 'APP_REVISION' => null])['branch']);
+            file_put_contents($path, $json."\n");
+            $release = $read();
+            $this->assertSame(['main', $commit, null], [$release['branch'], $release['revision'], $release['preparation_id']]);
+            foreach (['', 'null', '[]', substr($json, 1), '{"branch":"main"}',
+                str_replace('main', 'feature', $json), str_replace($commit, strtoupper($commit), $json),
+                str_replace($commit, str_repeat('0', 40), $json), str_replace($commit, 'abcdef0', $json),
+                str_replace('"'.$commit.'"', '123', $json),
+                '{"branch":"wrong",'.substr($json, 1), '{"revision":"wrong",'.substr($json, 1),
+                '{"extra":true,'.substr($json, 1),
+            ] as $invalid) {
+                file_put_contents($path, $invalid);
+                $assertUnavailable();
+            }
+            foreach (['local', 'stage'] as $environment) {
+                $this->assertSame('coordinator', $read(['APP_ENV' => $environment])['branch']);
+            }
+            unlink($path);
+            mkdir($path);
+            $assertUnavailable();
+            rmdir($path);
+            if (@symlink($root.DIRECTORY_SEPARATOR.'missing', $path)) {
+                $assertUnavailable();
+            }
+        } finally {
+            $this->app->setBasePath($original);
+            if (is_link($path) || is_file($path)) {
+                unlink($path);
+            }
+            rmdir($root);
+        }
+    }
+
     public function test_bootstrap_rejects_a_stage_boundary_cache_mismatch_before_providers(): void
     {
         foreach ([
