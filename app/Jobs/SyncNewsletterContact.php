@@ -298,6 +298,9 @@ class SyncNewsletterContact implements ShouldQueue
             $sync->waitingResponses()->whereKey($this->participants)->update([
                 'newsletter_status' => $status, 'newsletter_outcome' => $outcome,
             ]);
+            foreach ($this->participants as $id) {
+                SendRegistrationMessage::wake($id);
+            }
         }
         if ($sync->state === 'pending') {
             return;

@@ -32,6 +32,7 @@ return [
     ],
 
     'registration_mail' => [
+        'enabled' => env('REGISTRATION_MAIL_ENABLED', false),
         'transport' => env('REGISTRATION_MAIL_TRANSPORT', 'disabled'),
     ],
 

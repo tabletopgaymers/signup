@@ -59,14 +59,21 @@ final class HeroClient
     /** Dispatch and workers must verify the target before reading a stored payload. */
     public function ready(?RegistrationResponse $work = null): bool
     {
+        $key = config('services.hero.api_key');
+
+        return $this->matchesTarget($work) && config('services.hero.enabled') === true
+            && is_string($key) && preg_match('/\A[!-~]+\z/', $key);
+    }
+
+    /** The queue can retain a pinned ID during a credential outage. Only ready() permits HTTP. */
+    public function matchesTarget(?RegistrationResponse $work = null): bool
+    {
         $origin = match (app()->environment()) {
             'local', 'testing' => RegistrationResponse::LOCAL_HERO,
             'production' => 'https://hero.tabletopgaymers.org',
             default => null,
         };
-        $key = config('services.hero.api_key');
-        if ($origin === null || config('services.hero.enabled') !== true || config('services.hero.base_url') !== $origin
-            || ! is_string($key) || ! preg_match('/\A[!-~]+\z/', $key)) {
+        if ($origin === null || config('services.hero.base_url') !== $origin) {
             return false;
         }
 

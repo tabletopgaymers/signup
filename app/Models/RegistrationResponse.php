@@ -3,7 +3,9 @@
 namespace App\Models;
 
 use App\Jobs\ResolveHeroRegistration;
+use App\Jobs\SendRegistrationMessage;
 use App\Services\HeroClient;
+use App\Services\RegistrationMail;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
@@ -32,6 +34,11 @@ class RegistrationResponse extends Model
     /** Keep outbound rehearsal separate from inert capture history until production cutover. */
     public static function workEnabled(): bool
     {
+        // Enroll the independent receipt even when Hero cannot authenticate yet.
+        if (RegistrationMail::enabled()) {
+            return app(HeroClient::class)->matchesTarget();
+        }
+
         return app()->environment('local', 'testing') && config('services.hero.work_enabled') === true
             && config('services.hero.capture_enabled') === false
             && config('services.registration_mail.transport') === 'smtp' && app(HeroClient::class)->ready();
@@ -80,6 +87,10 @@ class RegistrationResponse extends Model
         $registration->setRelation('response', $response);
         if ($response->hero_state === 'pending') {
             ResolveHeroRegistration::enqueue($response);
+            if (RegistrationMail::enabled()) {
+                RegistrationMessage::create(['response_id' => $response->id, 'kind' => 'receipt']);
+                SendRegistrationMessage::wake($response->id, $registration->accepted_at->addMinutes(5));
+            }
         }
     }
 

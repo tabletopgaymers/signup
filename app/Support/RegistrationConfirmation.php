@@ -10,6 +10,8 @@ final class RegistrationConfirmation
 {
     public const SUBJECT = 'Your Ribbon is Registered!';
 
+    public const FOLLOW_UP_SUBJECT = 'Your next step in Tabletop Gaymers Hero';
+
     public const SENDER_NAME = 'Tabletop Gaymers Hero';
 
     public const FROM_AND_REPLY_TO = 'hero@tabletopgaymers.org';
@@ -26,6 +28,13 @@ final class RegistrationConfirmation
             throw new LogicException('A local registration capture is required.');
         }
 
+        return self::body($response, $registration->newsletter ? ($newsletter ?? $registration->newsletterInstruction()) : null,
+            $hero, $linkUsable, false);
+    }
+
+    /** SendRegistrationMessage freezes these inputs under lock after a fresh check of any personal link. */
+    public static function body(RegistrationResponse $response, ?string $newsletter, ?array $hero, bool $linkUsable, bool $followUp): string
+    {
         $payload = $response->hero_payload;
         $status = $hero['hero_status'] ?? null;
         $xp = $hero['xp_status'] ?? null;
@@ -39,7 +48,8 @@ final class RegistrationConfirmation
         return view('registrations.confirmation', [
             'firstName' => $payload['first_name'],
             'giveaway' => $response->giveaway_event_name,
-            'newsletter' => $registration->newsletter ? ($newsletter ?? $registration->newsletterInstruction()) : null,
+            'newsletter' => $newsletter,
+            'followUp' => $followUp,
             'heroOrigin' => $response->hero_target,
             'eventName' => $payload['event_id'] === 0 ? null : $payload['event_name'],
             'heroStatus' => $confirmed ? $status : null,

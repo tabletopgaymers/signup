@@ -38,7 +38,7 @@ class ResolveHeroRegistration implements ShouldQueue
     public static function enqueue(RegistrationResponse $work, ?CarbonImmutable $due = null): void
     {
         if (! RegistrationResponse::workEnabled() || ! in_array($work->hero_state, ['pending', 'waiting'], true)
-            || ! app(HeroClient::class)->ready($work)) {
+            || ! app(HeroClient::class)->matchesTarget($work)) {
             return;
         }
 
@@ -220,6 +220,7 @@ class ResolveHeroRegistration implements ShouldQueue
             $work->hero_state = 'complete';
             // Overall settlement still requires the receipt and any necessary follow-up.
             $work->save();
+            SendRegistrationMessage::wake($work->id);
             $next = $this->unresolved($work, $email)->first();
             if ($next?->hero_state === 'waiting') {
                 $next->forceFill(['hero_state' => 'pending'])->save();
