@@ -31,12 +31,30 @@ class RegistrationResponse extends Model
         ];
     }
 
-    /** Keep outbound rehearsal separate from inert capture history until production cutover. */
+    /** Pin enrollment to the environment, never to an arbitrary runtime URL or transport. */
+    public static function heroTarget(): ?string
+    {
+        return match (app()->environment()) {
+            'local', 'testing' => self::LOCAL_HERO,
+            'production' => 'https://hero.tabletopgaymers.org',
+            default => null,
+        };
+    }
+
+    public static function mailTransport(): ?string
+    {
+        return match (app()->environment()) {
+            'local', 'testing' => 'smtp',
+            'production' => 'graph',
+            default => null,
+        };
+    }
+
+    /** Enroll durably even if a worker cannot currently reach its pinned providers. */
     public static function workEnabled(): bool
     {
-        // Enroll the independent receipt even when Hero cannot authenticate yet.
-        if (RegistrationMail::enabled()) {
-            return app(HeroClient::class)->matchesTarget();
+        if (RegistrationMail::enrolled()) {
+            return true;
         }
 
         return app()->environment('local', 'testing') && config('services.hero.work_enabled') === true
@@ -61,8 +79,8 @@ class RegistrationResponse extends Model
         $response = new self;
         $response->hero_request_id = (string) Str::uuid();
         $response->origin = app()->environment();
-        $response->hero_target = self::LOCAL_HERO;
-        $response->transport = self::workEnabled() ? 'smtp' : 'capture-only';
+        $response->hero_target = self::heroTarget();
+        $response->transport = self::workEnabled() ? self::mailTransport() : 'capture-only';
         $response->hero_event_id = $event?->id ?? 0;
         $response->hero_payload = [
             'email_address' => $registration->email,
@@ -87,7 +105,7 @@ class RegistrationResponse extends Model
         $registration->setRelation('response', $response);
         if ($response->hero_state === 'pending') {
             ResolveHeroRegistration::enqueue($response);
-            if (RegistrationMail::enabled()) {
+            if (RegistrationMail::enrolled()) {
                 RegistrationMessage::create(['response_id' => $response->id, 'kind' => 'receipt']);
                 SendRegistrationMessage::wake($response->id, $registration->accepted_at->addMinutes(5));
             }

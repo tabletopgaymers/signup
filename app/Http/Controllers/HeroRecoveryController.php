@@ -9,6 +9,7 @@ use App\Models\Registration;
 use App\Models\RegistrationMessage;
 use App\Models\RegistrationMessageAttempt;
 use App\Models\RegistrationResponse;
+use App\Services\HeroClient;
 use App\Services\RegistrationMail;
 use Illuminate\Http\RedirectResponse;
 use Illuminate\Http\Request;
@@ -20,18 +21,18 @@ class HeroRecoveryController extends Controller
     public function index(): Response
     {
         $holds = RegistrationResponse::where('origin', app()->environment())
-            ->where('hero_target', RegistrationResponse::LOCAL_HERO)->where('transport', 'smtp')
+            ->where('hero_target', RegistrationResponse::heroTarget())->where('transport', RegistrationResponse::mailTransport())
             ->where('hero_state', 'held')->orderBy('id')->paginate(20);
 
         $messages = RegistrationMessage::whereIn('state', ['uncertain', 'held'])
             ->whereHas('response', fn ($query) => $query->where('origin', app()->environment())
-                ->where('hero_target', RegistrationResponse::LOCAL_HERO)->where('transport', 'smtp')->whereNull('settled_at'))
-            ->with(['response:id,registration_id', 'attempts'])->orderBy('id')->paginate(20, ['*'], 'messages');
+                ->where('hero_target', RegistrationResponse::heroTarget())->where('transport', RegistrationResponse::mailTransport())->whereNull('settled_at'))
+            ->with(['response:id,registration_id,transport', 'attempts'])->orderBy('id')->paginate(20, ['*'], 'messages');
 
         return response()->view('admin.hero-recovery', compact('holds', 'messages'))->header('Cache-Control', 'private, no-store');
     }
 
-    /** Withheld links have no Message-ID. Never use this disposition for a transport attempt. */
+    /** Unsent messages have no delivery correlation. Never use this disposition for a transport attempt. */
     public function cancelUnsent(Request $request, int $id): RedirectResponse
     {
         $request->validate(['confirmed' => 'required|accepted']);
@@ -39,9 +40,12 @@ class HeroRecoveryController extends Controller
         DB::transaction(function () use ($request, $id, $responseId) {
             $work = RegistrationResponse::lockForUpdate()->findOrFail($responseId);
             $registration = Registration::findOrFail($work->registration_id);
-            abort_unless(RegistrationMail::permits($work, $registration->email), 403);
             $message = RegistrationMessage::where('response_id', $work->id)->lockForUpdate()->findOrFail($id);
-            abort_unless($message->kind === 'follow_up' && $message->state === 'held' && $message->link_held
+            $invalidReceipt = $message->kind === 'receipt' && ! RegistrationMail::acceptsAddress($registration->email);
+            abort_unless($invalidReceipt
+                ? RegistrationMail::enabled() && app(HeroClient::class)->matchesTarget($work) && ! $work->settled_at
+                : RegistrationMail::permits($work, $registration->email), 403);
+            abort_unless(($invalidReceipt || ($message->kind === 'follow_up' && $message->link_held)) && $message->state === 'held'
                 && $message->claim_until === null && $message->accepted_at === null
                 && ! $message->attempts()->lockForUpdate()->first(), 409);
 
@@ -49,7 +53,7 @@ class HeroRecoveryController extends Controller
             RegistrationLifecycle::settle($work);
         }, attempts: 3);
 
-        return redirect()->route('admin.hero-recovery.index')->with('status', 'Unsent follow-up cancelled.');
+        return redirect()->route('admin.hero-recovery.index')->with('status', 'Unsent registration email cancelled.');
     }
 
     /** Only a reviewed delivery correlation can resolve its own outstanding handoff. */

@@ -84,6 +84,9 @@ class HeroClientTest extends TestCase
         foreach (['', '   '] as $blank) {
             $this->assertSame(HeroError::InvalidRequest, $this->client->dryRun(['accepted_at' => $blank] + self::PAYLOAD)->error);
         }
+        $this->work->hero_payload = ['email_address' => 'outside@example.org'] + self::PAYLOAD;
+        $this->assertSame(HeroError::InvalidRequest, $this->client->register($this->work)->error);
+        $this->assertSame(HeroError::Blocked, $this->client->linkStatus($this->work)->error);
         $this->work->hero_payload = self::PAYLOAD + ['dry_run' => true];
         $this->assertSame(HeroError::InvalidRequest, $this->client->register($this->work)->error);
         $this->work->setRawAttributes(['hero_payload' => 'foreign ciphertext'] + $this->work->getAttributes());

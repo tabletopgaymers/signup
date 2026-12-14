@@ -3,6 +3,7 @@
 namespace App\Policies;
 
 use App\Models\User;
+use App\Services\RegistrationMail;
 use App\Support\RetentionGrant;
 
 class RegistrationPolicy
@@ -14,7 +15,8 @@ class RegistrationPolicy
 
     public function recoverHero(User $user): bool
     {
-        return app()->environment('local', 'testing') && $user->isOfficer();
+        return $user->isOfficer() && (app()->environment('local', 'testing')
+            || (app()->environment('production') && RegistrationMail::enrolled()));
     }
 
     public function prune(User $user): bool

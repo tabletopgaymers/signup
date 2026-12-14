@@ -84,7 +84,7 @@ class ResolveHeroRegistration implements ShouldQueue
 
     public function handle(HeroClient $client): void
     {
-        if (! app()->environment('local', 'testing')) {
+        if (RegistrationResponse::heroTarget() === null) {
             return;
         }
         $item = RegistrationResponse::find($this->responseId);
@@ -118,8 +118,8 @@ class ResolveHeroRegistration implements ShouldQueue
         $pair = $this->unresolved($item, $email);
         $first = $pair->first();
         $work = RegistrationResponse::lockForUpdate()->find($item->id);
-        if (! $work || $work->origin !== app()->environment() || $work->hero_target !== RegistrationResponse::LOCAL_HERO
-            || $work->transport !== 'smtp' || ! in_array($work->hero_state, ['pending', 'waiting'], true)) {
+        if (! $work || $work->origin !== app()->environment() || $work->hero_target !== RegistrationResponse::heroTarget()
+            || $work->transport !== RegistrationResponse::mailTransport() || ! in_array($work->hero_state, ['pending', 'waiting'], true)) {
             return null;
         }
 
@@ -152,7 +152,7 @@ class ResolveHeroRegistration implements ShouldQueue
 
             return null;
         }
-        // Recheck inside the claim. A paused local worker must not acknowledge its only wake-up.
+        // Recheck inside the claim. A paused worker must not acknowledge its only wake-up.
         if (! RegistrationResponse::workEnabled() || ! app(HeroClient::class)->ready($work)) {
             $this->release(min($now->addMinutes(5), $work->hero_deadline)->ceilSecond());
 

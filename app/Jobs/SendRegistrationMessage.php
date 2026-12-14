@@ -40,7 +40,7 @@ class SendRegistrationMessage implements ShouldQueue
     /** The deadline and provider results wake the same decision. Queue only the internal response ID. */
     public static function wake(int $id, ?CarbonImmutable $when = null): void
     {
-        if (! RegistrationMail::enabled()) {
+        if (! RegistrationMail::enrolled()) {
             return;
         }
         $queue = Queue::connection('database');
@@ -71,9 +71,9 @@ class SendRegistrationMessage implements ShouldQueue
         }
 
         $attempt = $decision['attempt'];
-        $outcome = $mail->send($decision['work'], $decision['recipient'], $decision['subject'],
+        $result = $mail->handoff($decision['work'], $decision['recipient'], $decision['subject'],
             $decision['html'], $attempt->correlation_id, $decision['expiry']);
-        DB::transaction(fn () => $this->finish($attempt, $outcome), attempts: 3);
+        DB::transaction(fn () => $this->finish($attempt, $result['outcome'], $result['delay'] ?? 0), attempts: 3);
     }
 
     /** Lock response first on every path. No lookup or SMTP call runs under this lock. */
@@ -89,6 +89,7 @@ class SendRegistrationMessage implements ShouldQueue
         }
         $registration = Registration::findOrFail($work->registration_id);
         $recipient = $registration->email;
+        RegistrationLifecycle::holdInvalidRecipient($work, $message, $recipient);
         if (! RegistrationMail::permits($work, $recipient) || ($work->hero_payload['email_address'] ?? null) !== $recipient) {
             return null;
         }
@@ -196,7 +197,7 @@ class SendRegistrationMessage implements ShouldQueue
         return compact('work', 'recipient', 'subject', 'html', 'attempt', 'expiry');
     }
 
-    private function finish(RegistrationMessageAttempt $attempt, string $outcome): void
+    private function finish(RegistrationMessageAttempt $attempt, string $outcome, int $minimumDelay): void
     {
         $work = RegistrationResponse::lockForUpdate()->findOrFail($this->responseId);
         $message = RegistrationMessage::lockForUpdate()->findOrFail($attempt->message_id);
@@ -215,6 +216,8 @@ class SendRegistrationMessage implements ShouldQueue
         } elseif ($outcome === 'temporary') {
             $delay = $message->attempts()->where('resolution', 'retry')->exists()
                 ? null : ([1 => 15, 2 => 30, 3 => 60][$message->attempts()->count()] ?? null);
+            // A database job cannot represent a timestamp beyond unsigned INT. Never shorten Retry-After.
+            $delay = $delay && $minimumDelay < 4294967295 - $now->timestamp ? max($delay, $minimumDelay) : null;
             $message->state = $delay ? 'waiting' : 'held';
             if ($delay) {
                 $message->due_at = $now->addSeconds($delay);

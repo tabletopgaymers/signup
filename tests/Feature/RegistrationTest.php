@@ -251,6 +251,12 @@ class RegistrationTest extends TestCase
             'services.turnstile.test_mode' => true,
             'services.microsoft.test_mode' => true,
             'services.mailchimp.enabled' => true,
+            'services.registration_mail.enabled' => true,
+            'services.registration_mail.transport' => 'graph',
+            'services.hero.work_enabled' => true,
+            'services.hero.enabled' => true,
+            'services.hero.base_url' => 'https://hero.tabletopgaymers.org',
+            'services.hero.api_key' => 'synthetic',
         ]);
         (new AppServiceProvider($this->app))->register();
         $this->assertTrue(config('services.turnstile.test_mode'));
@@ -265,6 +271,7 @@ class RegistrationTest extends TestCase
 
         foreach ([null, str_repeat('a', 32)] as $index => $preparation) {
             config(['release.preparation_id' => $preparation]);
+            $this->assertDatabaseEmpty('registration_responses');
             $this->get('/mstest')->assertNotFound();
             $this->post('/mstest', ['email' => 'fixture@tabletopgaymers.org'])->assertNotFound();
             $form = $this->get('/')->assertOk()->assertSee('turnstile/v0/api.js')

@@ -24,6 +24,10 @@ class SubmitRegistration
     {
         $email = $answers['email'];
         $emailKey = Str::lower($email);
+        if (app()->environment('local', 'testing') && RegistrationResponse::captureEnabled()
+            && ! str_ends_with($emailKey, '.test')) {
+            throw ValidationException::withMessages(['email' => 'Use a synthetic .test email address for this rehearsal.']);
+        }
         $comments = $answers['comments'] ?? null;
         $browserCase = StageRehearsal::reservedBrowserCase($emailKey);
         if ($browserCase !== null && ! StageRehearsal::ownsBrowserCase($officer, $browserCase, $comments)) {

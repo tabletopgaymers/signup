@@ -89,6 +89,257 @@ class RegistrationMessageTest extends TestCase
         return ['TG-Request-Id' => $work->hero_request_id, 'Cache-Control' => 'no-store'];
     }
 
+    /** Simulate the deployed pair only inside the isolated database, with synthetic credentials. */
+    private function graph(): void
+    {
+        $this->withoutVite();
+        $this->app->instance('env', 'production');
+        config([
+            'services.hero.base_url' => 'https://hero.tabletopgaymers.org',
+            'services.registration_mail.transport' => 'graph',
+            'services.registration_mail.graph' => [
+                'tenant_id' => (string) Str::uuid(), 'client_id' => (string) Str::uuid(), 'client_secret' => 'fake',
+            ],
+            'winner-mail.graph.test_recipient' => 'other@example.test',
+        ]);
+    }
+
+    public function test_new_disclosure_requires_a_fresh_attempt_but_saved_replay_survives_switches(): void
+    {
+        $this->withoutVite();
+        $this->withSession([])->withCookie(config('session.cookie'), session()->getId());
+        $attempt = function () {
+            $form = $this->get('/')->assertOk();
+
+            return [
+                'submission_attempt_id' => $form->viewData('attemptId'),
+                'submission_attempt_signature' => $form->viewData('attemptSignature'),
+                'giveaway_shown' => $form->viewData('giveawayShown'),
+            ];
+        };
+        $answers = ['first_name' => 'Sample', 'last_name' => 'Example',
+            'email' => 'fresh@example.test', 'email_confirmation' => 'fresh@example.test'];
+        config(['services.hero.work_enabled' => false, 'services.registration_mail.enabled' => false]);
+        $saved = $attempt();
+        $this->post('/registrations', $saved + $answers)->assertStatus(303);
+        $stale = $attempt();
+        $this->post('/registrations', $stale + ['first_name' => 'Previous'])->assertSessionHasErrors('email');
+        config(['services.hero.work_enabled' => true, 'services.registration_mail.enabled' => true]);
+        $fresh = $attempt();
+        $this->assertNotSame($stale['submission_attempt_id'], $fresh['submission_attempt_id']);
+        $this->post('/registrations', $stale + $answers)->assertStatus(419);
+        $this->post('/registrations', $saved + $answers)->assertStatus(303);
+        $this->assertDatabaseEmpty('registration_responses');
+        $bad = ['email' => 'river@localhost', 'email_confirmation' => 'river@localhost'];
+        $this->post('/registrations', $fresh + $bad + $answers)->assertSessionHasErrors('email');
+        $this->assertDatabaseCount('registrations', 1);
+        $this->post('/registrations', $fresh + $answers)->assertStatus(303);
+        config(['services.registration_mail.enabled' => false, 'services.hero.work_enabled' => false]);
+        $this->post('/registrations', $fresh + $answers)->assertStatus(303);
+        $this->assertDatabaseCount('registrations', 2);
+        $this->assertDatabaseCount('registration_messages', 1);
+        Http::assertNothingSent();
+    }
+
+    public function test_incompatible_old_recipient_can_be_held_and_cancelled_without_transport(): void
+    {
+        foreach (['worker', 'sweep'] as $case) {
+            $work = $this->submit($case.'@example.test');
+            $bad = $case.'@localhost';
+            DB::table('registrations')->where('id', $work->registration_id)->update(['email' => $bad]);
+            $work->forceFill(['hero_state' => 'complete', 'hero_payload' => ['email_address' => $bad] + $work->hero_payload])->save();
+            if ($case === 'worker') {
+                SendRegistrationMessage::dispatchSync($work->id);
+            } else {
+                $this->artisan('responses:recover')->assertSuccessful();
+            }
+            $message = RegistrationMessage::where('response_id', $work->id)->sole();
+            $this->assertSame('held', $message->state);
+            $this->assertNull($work->refresh()->settled_at);
+            $officer = $this->recoveryOfficer();
+            $this->actingAs($officer)->get('/admin/hero-recovery')->assertSee('unsupported recipient address')->assertDontSee($bad);
+            $this->post(route('admin.hero-recovery.cancel-unsent', $message), ['confirmed' => 'on'])->assertRedirect();
+            $this->assertSame($officer->id, $message->refresh()->cancelled_by);
+            $this->assertNotNull($work->refresh()->settled_at);
+        }
+        $this->assertDatabaseEmpty('registration_message_attempts');
+        Http::assertNothingSent();
+    }
+
+    public function test_cutover_keeps_generic_receipt_and_durable_work_through_partial_configuration(): void
+    {
+        $this->graph();
+        config(['services.registration_mail.enabled' => false]);
+        $this->get('/')->assertOk()->assertDontSee('bonus XP');
+        $this->get(route('registrations.thank-you'))->assertDontSee('Check your email');
+        $this->getJson(route('registrations.newsletter-receipt'))->assertOk();
+        $this->assertFalse(RegistrationResponse::captureEnabled());
+
+        config(['services.registration_mail.enabled' => true, 'services.registration_mail.transport' => 'smtp',
+            'services.hero.base_url' => RegistrationResponse::LOCAL_HERO, 'services.hero.work_enabled' => false,
+            'services.registration_mail.graph.client_secret' => null, 'services.mailchimp.enabled' => true]);
+        $this->withSession([])->withCookie(config('session.cookie'), session()->getId());
+        $form = $this->get('/')->assertOk()->assertSee('bonus XP')->assertSee('Participation is entirely optional.')
+            ->assertSee('https://hero.tabletopgaymers.org/')->assertSee("We'll send you an email", false);
+        $invalid = [
+            '_token' => session()->token(), 'submission_attempt_id' => $form->viewData('attemptId'),
+            'submission_attempt_signature' => $form->viewData('attemptSignature'),
+            'giveaway_shown' => $form->viewData('giveawayShown'), 'first_name' => 'Test', 'last_name' => 'Example',
+            'email' => 'river@localhost', 'email_confirmation' => 'river@localhost',
+        ];
+        $this->post('/registrations', $invalid)->assertSessionHasErrors('email');
+        $this->assertDatabaseEmpty('registrations');
+        $this->post('/registrations', [
+            '_token' => session()->token(), 'submission_attempt_id' => $form->viewData('attemptId'),
+            'submission_attempt_signature' => $form->viewData('attemptSignature'),
+            'giveaway_shown' => $form->viewData('giveawayShown'), 'newsletter' => '1',
+            'first_name' => 'River', 'last_name' => 'Example', 'email' => 'river@example.test',
+            'email_confirmation' => 'river@example.test',
+        ])->assertStatus(303)->assertRedirect(route('registrations.thank-you'));
+        $this->assertNull(session('newsletter_receipts'));
+        $this->getJson(route('registrations.newsletter-receipt'))->assertNotFound();
+        $page = $this->get(route('registrations.thank-you'))->assertOk()->assertSee('Check your email')
+            ->assertDontSee('newsletter-confirmation')->assertDontSee('newsletter-receipt');
+        $this->assertTrue($page->headers->hasCacheControlDirective('no-store'));
+        $work = RegistrationResponse::sole();
+        $this->assertSame('graph', $work->transport);
+        $this->assertSame('https://hero.tabletopgaymers.org', $work->hero_target);
+        $this->assertDatabaseHas('newsletter_syncs', ['response_mode' => true]);
+        $this->assertDatabaseHas('registration_messages', ['response_id' => $work->id, 'state' => 'waiting']);
+        $this->travel(5)->minutes();
+        SendRegistrationMessage::dispatchSync($work->id);
+        ResolveHeroRegistration::dispatchSync($work->id);
+        config(['services.hero.work_enabled' => true, 'services.hero.base_url' => $work->hero_target,
+            'services.registration_mail.transport' => 'graph', 'services.hero.api_key' => null]);
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->assertDatabaseEmpty('registration_message_attempts');
+        Http::assertNothingSent();
+        $this->graph();
+        $this->assertSame($page->getContent(), $this->get(route('registrations.thank-you'))->getContent());
+        $this->fakeGraph(Http::response(status: 202));
+        $this->artisan('responses:recover')->assertSuccessful();
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->assertSame('accepted', RegistrationMessage::sole()->state);
+        $this->assertTrue(RegistrationMessage::sole()->fallback);
+        Http::assertSentCount(2);
+    }
+
+    private function fakeGraph($send): void
+    {
+        Http::fake([
+            'https://login.microsoftonline.com/*/oauth2/v2.0/token' => Http::response(['access_token' => 'fake']),
+            'https://graph.microsoft.com/v1.0/users/hero%40tabletopgaymers.org/sendMail' => $send,
+        ]);
+    }
+
+    public function test_graph_uses_only_enrolled_recipient_rechecks_pair_and_respects_throttle(): void
+    {
+        $this->graph();
+        $work = $this->submit();
+        $this->travel(5)->minutes();
+        $this->fakeGraph(Http::sequence()->push([], 429, ['Retry-After' => '180'])->pushStatus(202));
+        $this->app->instance('env', 'stage');
+        $this->assertFalse(RegistrationResponse::captureEnabled());
+        $this->artisan('responses:recover')->assertSuccessful();
+        ResolveHeroRegistration::dispatchSync($work->id);
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->app->instance('env', 'production');
+        config(['services.hero.base_url' => RegistrationResponse::LOCAL_HERO]);
+        SendRegistrationMessage::dispatchSync($work->id);
+        ResolveHeroRegistration::dispatchSync($work->id);
+        Http::assertNothingSent();
+        config(['services.hero.base_url' => $work->hero_target]);
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->assertSame(now()->addSeconds(180)->timestamp, RegistrationMessage::sole()->due_at->timestamp);
+        $this->assertDatabaseHas('jobs', ['available_at' => now()->addSeconds(180)->timestamp]);
+        $this->travel(179)->seconds();
+        SendRegistrationMessage::dispatchSync($work->id);
+        Http::assertSentCount(2);
+        $this->travel(1)->second();
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->assertSame('accepted', RegistrationMessage::sole()->state);
+        $id = RegistrationMessageAttempt::where('outcome', 'accepted')->sole()->correlation_id;
+        Http::assertSent(function (Request $request) use ($id) {
+            if (! $request->hasHeader('client-request-id', $id)) {
+                return false;
+            }
+            $message = $request['message'];
+            $this->assertSame([['emailAddress' => ['address' => 'river@example.test']]], $message['toRecipients']);
+            $this->assertSame('hero@tabletopgaymers.org', $message['from']['emailAddress']['address']);
+            $this->assertSame('Tabletop Gaymers Hero', $message['from']['emailAddress']['name']);
+            $this->assertSame([$message['from']], $message['replyTo']);
+            $this->assertSame($id.'@tabletopgaymers.org', $message['internetMessageHeaders'][0]['value']);
+            $this->assertArrayNotHasKey('bccRecipients', $message);
+            $this->assertArrayNotHasKey('ccRecipients', $message);
+
+            return true;
+        });
+        Http::assertSentCount(4);
+        $this->assertEmpty($this->sent);
+    }
+
+    public function test_production_hero_and_graph_use_the_pinned_pair_and_fresh_link_status(): void
+    {
+        $this->graph();
+        $work = $this->submit();
+        $hero = $this->invitation();
+        $hero['next_step_url'] = str_replace(RegistrationResponse::LOCAL_HERO, $work->hero_target, $hero['next_step_url']);
+        $endpoint = $work->hero_target.'/api/v1/ribbon-registrations';
+        Http::fake([
+            $endpoint => Http::response($hero, 200, $this->headers($work)),
+            $endpoint.'/link-status' => Http::response(['usable' => true], 200, $this->headers($work)),
+        ]);
+        $this->fakeGraph(Http::response(status: 202));
+        $this->next();
+        $this->next();
+        Http::assertSentCount(4);
+        Http::assertSent(fn (Request $request) => $request->url() === $endpoint
+            && $request->hasHeader('TG-Request-Id', $work->hero_request_id));
+        Http::assertSent(fn (Request $request) => str_ends_with($request->url(), '/sendMail')
+            && str_contains($request['message']['body']['content'], $hero['next_step_url']));
+        $this->assertNotNull($work->refresh()->settled_at);
+        $this->assertSame([], $work->hero_payload);
+        $this->assertArrayNotHasKey('next_step_url', $work->hero_result);
+    }
+
+    public function test_graph_token_failure_is_safe_to_retry_but_a_delivery_rejection_is_held(): void
+    {
+        $this->graph();
+        $work = $this->submit();
+        $this->travel(5)->minutes();
+        Http::fake([
+            'https://login.microsoftonline.com/*/oauth2/v2.0/token' => Http::sequence()
+                ->push([], 503, ['Retry-After' => now()->addMinutes(2)->toRfc7231String()])
+                ->push(['access_token' => 'fake']),
+            'https://graph.microsoft.com/v1.0/users/hero%40tabletopgaymers.org/sendMail' => Http::response(status: 403),
+        ]);
+        SendRegistrationMessage::dispatchSync($work->id);
+        Http::assertSentCount(1);
+        $this->assertSame(now()->addMinutes(2)->timestamp, RegistrationMessage::sole()->due_at->timestamp);
+        $this->travel(2)->minutes();
+        SendRegistrationMessage::dispatchSync($work->id);
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->assertSame('held', RegistrationMessage::sole()->state);
+        Http::assertSentCount(3);
+    }
+
+    public function test_graph_send_timeout_is_uncertain_and_never_requeued(): void
+    {
+        $this->graph();
+        $work = $this->submit();
+        $this->travel(5)->minutes();
+        $this->fakeGraph(Http::failedConnection());
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->artisan('responses:recover')->assertSuccessful();
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->assertSame('uncertain', RegistrationMessageAttempt::sole()->outcome);
+        $this->assertSame('uncertain', RegistrationMessage::sole()->state);
+        $this->assertNull($work->refresh()->settled_at);
+        $this->actingAs($this->recoveryOfficer())->get('/admin/hero-recovery')->assertOk()
+            ->assertSee('x-signup-correlation')->assertSee(RegistrationMessageAttempt::sole()->correlation_id)
+            ->assertDontSee($work->hero_request_id);
+    }
+
     public function test_missing_key_keeps_private_receipt_deadline_and_resumes_the_original_request(): void
     {
         $this->withoutVite();
@@ -305,10 +556,15 @@ class RegistrationMessageTest extends TestCase
         $this->assertDatabaseEmpty('registration_messages');
         config(['services.registration_mail.enabled' => true]);
         $work = $this->submit();
-        $outside = $this->submit('person@example.org');
+        try {
+            $this->submit('person@example.org');
+            $this->fail('Non-synthetic rehearsal enrollment accepted');
+        } catch (ValidationException $error) {
+            $this->assertArrayHasKey('email', $error->errors());
+        }
+        $this->assertFalse(RegistrationMail::permits($work, 'person@example.org'));
         $this->travel(5)->minutes();
         SendRegistrationMessage::dispatchSync($old->id);
-        SendRegistrationMessage::dispatchSync($outside->id);
         foreach (['username' => '', 'password' => '', 'host' => 'elsewhere.test', 'scheme' => 'smtp',
             'port' => 25, 'url' => 'smtp://elsewhere.test'] as $key => $bad) {
             $setting = 'mail.mailers.smtp.'.$key;

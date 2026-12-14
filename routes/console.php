@@ -65,11 +65,11 @@ Artisan::command('newsletter:recover {--retry= : ID of a held newsletter sync to
 })->purpose('Recover queued newsletter work and optionally retry a held item after review');
 
 Artisan::command('responses:recover', function (RegistrationLifecycle $lifecycle): void {
-    if (! app()->environment('local', 'testing')) {
+    if (RegistrationResponse::heroTarget() === null) {
         return;
     }
-    RegistrationResponse::where('origin', app()->environment())->where('transport', 'smtp')
-        ->where('hero_target', RegistrationResponse::LOCAL_HERO)->whereNull('settled_at')
+    RegistrationResponse::where('origin', app()->environment())->where('transport', RegistrationResponse::mailTransport())
+        ->where('hero_target', RegistrationResponse::heroTarget())->whereNull('settled_at')
         ->select('id')->lazyById()->each(fn ($row) => $lifecycle->recover($row->id));
 })->purpose('Recover missing registration jobs and retire private delivery data');
 

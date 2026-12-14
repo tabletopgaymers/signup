@@ -17,7 +17,7 @@ class RegistrationLifecycle
     /** Called under the response lock on acceptance, reconciliation and the scheduled sweep. */
     public static function settle(RegistrationResponse $work): void
     {
-        if (! self::local($work)) {
+        if (! self::owns($work)) {
             return;
         }
         $messages = RegistrationMessage::where('response_id', $work->id)->lockForUpdate()->get()->keyBy('kind');
@@ -55,18 +55,27 @@ class RegistrationLifecycle
         }
     }
 
-    private static function local(RegistrationResponse $work): bool
+    private static function owns(RegistrationResponse $work): bool
     {
-        return app()->environment('local', 'testing') && $work->settled_at === null
-            && $work->transport === 'smtp' && app(HeroClient::class)->matchesTarget($work);
+        return $work->settled_at === null && app(HeroClient::class)->matchesTarget($work);
     }
 
-    /** Sweep durable work only. A lost SMTP acknowledgement is never evidence that sending failed. */
+    /** Older forms accepted some RFC addresses the transport rejects. Never invent a send attempt. */
+    public static function holdInvalidRecipient(RegistrationResponse $work, RegistrationMessage $receipt, string $email): void
+    {
+        if (self::owns($work) && RegistrationMail::enabled() && ! RegistrationMail::acceptsAddress($email)
+            && $receipt->state === 'waiting' && $receipt->claim_until === null && ! $receipt->attempts()->exists()) {
+            $receipt->update(['state' => 'held']);
+            self::settle($work);
+        }
+    }
+
+    /** Sweep durable work only. A lost transport acknowledgement is never evidence that sending failed. */
     public function recover(int $id): void
     {
         DB::transaction(function () use ($id) {
             $work = RegistrationResponse::lockForUpdate()->find($id);
-            if (! $work || ! self::local($work)) {
+            if (! $work || ! self::owns($work)) {
                 return;
             }
 
@@ -101,6 +110,7 @@ class RegistrationLifecycle
                 return;
             }
             $registration = Registration::findOrFail($work->registration_id);
+            self::holdInvalidRecipient($work, $receipt, $registration->email);
             if (! RegistrationMail::permits($work, $registration->email)
                 || ($work->hero_payload['email_address'] ?? null) !== $registration->email) {
                 return;

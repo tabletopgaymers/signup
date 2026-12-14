@@ -40,17 +40,18 @@
             @php($attempt = $message->attempts->sortByDesc('id')->first())
             <x-tg-ui::app.panel :heading="'Registration #'.$message->response->registration_id">
                 <p>{{ $message->kind === 'receipt' ? 'Confirmation' : 'Hero follow-up' }} · {{ $message->state }}</p>
-                @if (! $attempt && $message->kind === 'follow_up' && $message->state === 'held' && $message->link_held && \App\Services\RegistrationMail::enabled())
+                @if (! $attempt && $message->state === 'held' && ($message->kind === 'receipt' || $message->link_held) && \App\Services\RegistrationMail::enabled())
                     <form method="post" action="{{ route('admin.hero-recovery.cancel-unsent', $message) }}">
                         @csrf
-                        <p><label><input type="checkbox" name="confirmed" required> I reviewed the withheld link. No send was attempted.</label></p>
-                        <x-tg-ui::app.action type="submit">Cancel unsent follow-up</x-tg-ui::app.action>
+                        <p><label><input type="checkbox" name="confirmed" required> I reviewed the {{ $message->kind === 'receipt' ? 'unsupported recipient address' : 'withheld link' }}. No send was attempted.</label></p>
+                        <x-tg-ui::app.action type="submit">Cancel unsent {{ $message->kind === 'receipt' ? 'confirmation' : 'follow-up' }}</x-tg-ui::app.action>
                     </form>
                 @elseif ($attempt && ! $attempt->resolved_at && \App\Services\RegistrationMail::enabled())
-                    <p>Message-ID <code>{{ $attempt->correlation_id }}@tabletopgaymers.org</code></p>
+                    @php($header = $message->response->transport === 'graph' ? 'x-signup-correlation' : 'Message-ID')
+                    <p>{{ $header }} <code>{{ $attempt->correlation_id }}@tabletopgaymers.org</code></p>
                     <form method="post" action="{{ route('admin.hero-recovery.resolve', $attempt) }}">
                         @csrf
-                        <p><label>Verified Message-ID <input name="correlation" required autocomplete="off"></label></p>
+                        <p><label>Verified {{ $header }} <input name="correlation" required autocomplete="off"></label></p>
                         <p><label><input type="checkbox" name="confirmed" required> I checked the transport record for this exact attempt.</label></p>
                         @if ($message->state === 'uncertain')
                             <p><label><input type="radio" name="decision" value="accepted" required> Confirm accepted</label></p>

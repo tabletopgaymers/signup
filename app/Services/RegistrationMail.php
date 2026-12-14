@@ -15,35 +15,61 @@ class RegistrationMail
 {
     private const HOST = 'smtp-testmail.tabletopgaymers.org';
 
-    /** Only a newly enrolled local rehearsal can send. A missing Hero API key must not prevent fallback. */
+    /** Public cutover is independent of provider credentials and transient worker configuration. */
+    public static function enrolled(): bool
+    {
+        return config('services.registration_mail.enabled') === true
+            && (app()->environment('production') || (app()->environment('local', 'testing')
+                && config('services.hero.work_enabled') === true && config('services.hero.capture_enabled') === false));
+    }
+
     public static function enabled(): bool
     {
-        return app()->environment('local', 'testing') && config('services.registration_mail.enabled') === true
-            && config('services.registration_mail.transport') === 'smtp'
-            && config('services.hero.work_enabled') === true && config('services.hero.capture_enabled') === false;
+        return self::enrolled() && config('services.hero.work_enabled') === true
+            && config('services.hero.capture_enabled') === false
+            && config('services.registration_mail.transport') === RegistrationResponse::mailTransport()
+            && config('services.hero.base_url') === RegistrationResponse::heroTarget();
+    }
+
+    /** Keep form acceptance, worker handoff and recovery on the same address rules. */
+    public static function acceptsAddress(string $recipient): bool
+    {
+        return filter_var($recipient, FILTER_VALIDATE_EMAIL) !== false
+            && (app()->environment('production') || str_ends_with(strtolower($recipient), '.test'));
     }
 
     public static function permits(RegistrationResponse $work, string $recipient): bool
     {
+        if (! self::enabled() || ! app(HeroClient::class)->matchesTarget($work) || $work->settled_at !== null
+            || ! self::acceptsAddress($recipient)) {
+            return false;
+        }
+        if (app()->environment('production')) {
+            return RegistrationGraphMail::configured();
+        }
         $smtp = config('mail.mailers.smtp');
 
-        return self::enabled() && $work->origin === app()->environment() && $work->transport === 'smtp'
-            && $work->hero_target === RegistrationResponse::LOCAL_HERO && $work->settled_at === null
-            && config('services.hero.base_url') === $work->hero_target
-            && filter_var($recipient, FILTER_VALIDATE_EMAIL) && str_ends_with(strtolower($recipient), '.test')
-            && ($smtp['host'] ?? null) === self::HOST && ($smtp['scheme'] ?? null) === 'smtps'
+        return ($smtp['host'] ?? null) === self::HOST && ($smtp['scheme'] ?? null) === 'smtps'
             && (string) ($smtp['port'] ?? '') === '1025' && blank($smtp['url'] ?? null)
             && is_string($smtp['username'] ?? null) && filled($smtp['username']) && $smtp['username'] !== '0'
             && is_string($smtp['password'] ?? null) && filled($smtp['password']);
     }
 
-    /** A fresh SMTP transport avoids global recipient overrides, tracking and application mail listeners. */
-    public function send(RegistrationResponse $work, string $recipient, string $subject, string $html, string $id, ?string $expiry): string
+    /** Return a disposition and, for confirmed throttling, the provider's minimum delay. */
+    public function handoff(RegistrationResponse $work, string $recipient, string $subject, string $html, string $id, ?string $expiry): array
     {
-        if (! self::permits($work, $recipient) || $work->hero_payload['email_address'] !== $recipient) {
-            return 'held';
+        if (! self::permits($work, $recipient) || ($work->hero_payload['email_address'] ?? null) !== $recipient) {
+            return ['outcome' => 'held'];
         }
 
+        return $work->transport === 'graph'
+            ? app(RegistrationGraphMail::class)->send($work, $recipient, $subject, $html, $id, $expiry)
+            : ['outcome' => $this->smtp($recipient, $subject, $html, $id, $expiry)];
+    }
+
+    /** A fresh SMTP transport avoids global recipient overrides, tracking and application mail listeners. */
+    private function smtp(string $recipient, string $subject, string $html, string $id, ?string $expiry): string
+    {
         try {
             $email = (new Email)
                 ->from(new Address(RegistrationConfirmation::FROM_AND_REPLY_TO, RegistrationConfirmation::SENDER_NAME))

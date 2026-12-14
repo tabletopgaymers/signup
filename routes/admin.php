@@ -39,7 +39,8 @@ Route::prefix('admin')->name('admin.')->middleware('auth:web')->group(function (
         ->can('viewAny', Registration::class)->name('registrations.index');
     Route::prefix('hero-recovery')->name('hero-recovery.')->can('recoverHero', Registration::class)->group(function (): void {
         Route::get('/', [HeroRecoveryController::class, 'index'])->name('index');
-        Route::post('/follow-ups/{id}/cancel', [HeroRecoveryController::class, 'cancelUnsent'])->whereNumber('id')->block(15, 20)->name('cancel-unsent');
+        Route::post('/messages/{id}/cancel', [HeroRecoveryController::class, 'cancelUnsent'])->whereNumber('id')->block(15, 20)->name('cancel-unsent');
+        Route::post('/follow-ups/{id}/cancel', [HeroRecoveryController::class, 'cancelUnsent'])->whereNumber('id')->block(15, 20);
         Route::post('/messages/{id}', [HeroRecoveryController::class, 'resolve'])->whereNumber('id')->block(15, 20)->name('resolve');
         Route::post('/{id}', [HeroRecoveryController::class, 'retry'])->whereNumber('id')->block(15, 20)->name('retry');
     });

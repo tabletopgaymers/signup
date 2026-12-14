@@ -7,6 +7,7 @@ use App\Http\Requests\StoreRegistrationRequest;
 use App\Models\Event;
 use App\Models\Registration;
 use App\Models\RegistrationResponse;
+use App\Services\RegistrationMail;
 use App\Services\TurnstileVerification;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
@@ -50,6 +51,7 @@ class RegistrationController extends Controller
         });
 
         return response()->view('registrations.create', [
+            'emailEnabled' => RegistrationMail::enrolled(),
             'attemptId' => $attemptId,
             'attemptSignature' => $this->signAttempt($request, $attemptId, $giveawayShown, $heroEntry),
             'heroEntry' => $heroEntry,
@@ -69,11 +71,15 @@ class RegistrationController extends Controller
     public function store(Request $request, SubmitRegistration $submit): RedirectResponse
     {
         $attemptId = $this->signedAttemptId($request, $request->input());
+        // A valid signature from another disclosure may replay a saved receipt only.
+        $replayOnly = $attemptId === null;
+        $attemptId ??= $this->signedAttemptId($request, $request->input(), true);
         abort_if($attemptId === null, 419);
         $heroEntry = $request->input('hero_entry') === '1';
 
         $saved = Registration::where('submission_attempt_id', $attemptId)->first();
         if ($saved === null) {
+            abort_if($replayOnly, 419);
             $this->throttleNewSubmission($request);
 
             // Resolve the Form Request only for a new write. A saved POST can be replayed without a fresh token.
@@ -106,6 +112,7 @@ class RegistrationController extends Controller
         $receipt = RegistrationResponse::captureEnabled() ? null : $this->boundNewsletterReceipt($request);
 
         return response()->view('registrations.thank-you', [
+            'emailEnabled' => RegistrationMail::enrolled(),
             'newsletterReceipt' => $receipt,
             'showNewsletterConfirmation' => $this->confirmationRequested($receipt),
         ], headers: ['Cache-Control' => 'private, no-store', 'Referrer-Policy' => 'no-referrer']);
@@ -155,20 +162,26 @@ class RegistrationController extends Controller
     }
 
     /** Only trust a POST or flashed retry bound to this session and the original form choices. */
-    private function signedAttemptId(Request $request, array $input): ?string
+    private function signedAttemptId(Request $request, array $input, bool $priorMode = false): ?string
     {
         $id = $input['submission_attempt_id'] ?? null;
         $signature = $input['submission_attempt_signature'] ?? null;
         $shown = $input['giveaway_shown'] ?? null;
         $heroEntry = ($input['hero_entry'] ?? null) === '1';
 
-        return is_string($id) && Str::isUuid($id) && is_string($signature)
-            && in_array($shown, [null, '0', '1'], true)
-            && hash_equals($this->signAttempt($request, $id, $shown, $heroEntry), $signature)
-                ? $id : null;
+        if (! is_string($id) || ! Str::isUuid($id) || ! is_string($signature) || ! in_array($shown, [null, '0', '1'], true)) {
+            return null;
+        }
+        foreach ($priorMode ? ['', ':receipt', ':hero-only', ':capture'] : [null] as $mode) {
+            if (hash_equals($this->signAttempt($request, $id, $shown, $heroEntry, $mode), $signature)) {
+                return $id;
+            }
+        }
+
+        return null;
     }
 
-    private function signAttempt(Request $request, string $attemptId, ?string $giveawayShown, bool $heroEntry): string
+    private function signAttempt(Request $request, string $attemptId, ?string $giveawayShown, bool $heroEntry, ?string $mode = null): string
     {
         // A form opened before Milestone 3 may still submit with the original signature.
         $message = $request->session()->token().':'.$attemptId;
@@ -181,6 +194,14 @@ class RegistrationController extends Controller
             $message .= ':hero';
         }
 
-        return hash_hmac('sha256', $message, config('app.key'));
+        // Provider health can change during a visit. Only the enrollment contract matters.
+        $mode ??= match (true) {
+            RegistrationMail::enrolled() => ':receipt',
+            RegistrationResponse::workEnabled() => ':hero-only',
+            RegistrationResponse::captureEnabled() => ':capture',
+            default => '',
+        };
+
+        return hash_hmac('sha256', $message.$mode, config('app.key'));
     }
 }

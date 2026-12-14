@@ -6,7 +6,10 @@
     @endif
 
     <x-registrations.page-heading subtitle="Register Your Ribbon" />
-    <p>Thank you for showing your pride and support by wearing a GAYMER or ALLY ribbon! Please register your ribbon by completing this form so that we can keep in touch.</p>
+    <p>Thank you for showing your pride and support by wearing a GAYMER or ALLY ribbon! Please register your ribbon by completing this form so that we can keep in touch.@if ($emailEnabled) We'll send you an email confirming your registration.@endif</p>
+    @if ($emailEnabled)
+        <p>Registering your ribbon also earns you bonus XP in the <a href="https://hero.tabletopgaymers.org/">Tabletop Gaymers Hero program</a>. If you're not already a Hero, we'll email you an invitation to join. Participation is entirely optional.</p>
+    @endif
 
     @if ($errors->any())
         <div class="form-feedback" role="alert">

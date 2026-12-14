@@ -38,7 +38,7 @@ final class HeroClient
     /** A preview always gets its own ID and can return planned fields only. */
     public function dryRun(array $fields): HeroResult
     {
-        if (! $this->ready()) {
+        if (! app()->environment('local', 'testing') || ! $this->ready()) {
             return new HeroResult(HeroError::Blocked);
         }
         if (array_key_exists('dry_run', $fields) || ! $this->validInput($fields)) {
@@ -51,9 +51,21 @@ final class HeroClient
     /** Check the original request without transmitting the personal URL or repeating the award request. */
     public function linkStatus(RegistrationResponse $work): HeroResult
     {
-        return $this->ready($work)
-            ? $this->post($work->hero_request_id, null)
-            : new HeroResult(HeroError::Blocked);
+        if (! $this->ready($work)) {
+            return new HeroResult(HeroError::Blocked);
+        }
+        if (! app()->environment('production')) {
+            try {
+                $email = $work->hero_payload['email_address'] ?? null;
+            } catch (DecryptException) {
+                return new HeroResult(HeroError::InvalidRequest);
+            }
+            if (! is_string($email) || ! str_ends_with(strtolower($email), '.test')) {
+                return new HeroResult(HeroError::Blocked);
+            }
+        }
+
+        return $this->post($work->hero_request_id, null);
     }
 
     /** Dispatch and workers must verify the target before reading a stored payload. */
@@ -68,23 +80,25 @@ final class HeroClient
     /** The queue can retain a pinned ID during a credential outage. Only ready() permits HTTP. */
     public function matchesTarget(?RegistrationResponse $work = null): bool
     {
-        $origin = match (app()->environment()) {
-            'local', 'testing' => RegistrationResponse::LOCAL_HERO,
-            'production' => 'https://hero.tabletopgaymers.org',
-            default => null,
-        };
-        if ($origin === null || config('services.hero.base_url') !== $origin) {
+        $origin = RegistrationResponse::heroTarget();
+        $transport = RegistrationResponse::mailTransport();
+        if ($origin === null || config('services.hero.base_url') !== $origin
+            || config('services.registration_mail.transport') !== $transport
+            || (app()->environment('production') && ! RegistrationMail::enabled())) {
             return false;
         }
 
         return $work === null || ($work->origin === app()->environment() && $work->hero_target === $origin
-            && is_string($work->transport) && filled($work->transport)
-            && ! in_array($work->transport, ['disabled', 'capture-only'], true)
-            && $work->transport === config('services.registration_mail.transport') && Str::isUuid($work->hero_request_id));
+            && $work->transport === $transport && Str::isUuid($work->hero_request_id));
     }
 
     private function validInput(array $input): bool
     {
+        if (! app()->environment('production') && (! is_string($input['email_address'] ?? null)
+            || ! str_ends_with(strtolower($input['email_address']), '.test'))) {
+            return false;
+        }
+
         return validator(['request' => $input], [
             'request' => 'array:email_address,first_name,last_name,event_id,event_name,accepted_at,dry_run',
             'request.email_address' => 'required|string|email:rfc',

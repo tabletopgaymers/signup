@@ -4,6 +4,7 @@ namespace App\Http\Requests;
 
 use App\Models\Event;
 use App\Models\Registration;
+use App\Services\RegistrationMail;
 use App\Services\TurnstileVerification;
 use App\Support\StageRehearsal;
 use Closure;
@@ -40,6 +41,8 @@ class StoreRegistrationRequest extends FormRequest
             function (string $attribute, string $value, Closure $fail): void {
                 if (strlen($value) > 254) {
                     $fail('The email address may not exceed 254 bytes.');
+                } elseif (RegistrationMail::enrolled() && ! RegistrationMail::acceptsAddress($value)) {
+                    $fail('Enter an email address that can receive the registration confirmation.');
                 }
             },
         ];

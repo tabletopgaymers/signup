@@ -34,6 +34,11 @@ return [
     'registration_mail' => [
         'enabled' => env('REGISTRATION_MAIL_ENABLED', false),
         'transport' => env('REGISTRATION_MAIL_TRANSPORT', 'disabled'),
+        'graph' => [
+            'tenant_id' => env('REGISTRATION_GRAPH_TENANT_ID'),
+            'client_id' => env('REGISTRATION_GRAPH_CLIENT_ID'),
+            'client_secret' => env('REGISTRATION_GRAPH_CLIENT_SECRET'),
+        ],
     ],
 
     'hero' => [
