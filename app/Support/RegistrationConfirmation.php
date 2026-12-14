@@ -4,7 +4,6 @@ namespace App\Support;
 
 use App\Models\Registration;
 use App\Models\RegistrationResponse;
-use Illuminate\Support\Str;
 use LogicException;
 
 final class RegistrationConfirmation
@@ -30,7 +29,8 @@ final class RegistrationConfirmation
         $payload = $response->hero_payload;
         $status = $hero['hero_status'] ?? null;
         $xp = $hero['xp_status'] ?? null;
-        $link = $linkUsable && $hero !== null ? self::checkedLink($hero) : null;
+        $link = $linkUsable && $hero !== null && HeroLink::matches($hero, $response->hero_target)
+            && $hero['next_step_expires_at'] > now('UTC')->toISOString() ? $hero['next_step_url'] : null;
         $complete = $status === 'registration_complete'
             && ($hero['next_step_url'] ?? null) === null && ($hero['next_step_expires_at'] ?? null) === null;
         $confirmed = ($hero['dry_run'] ?? false) === false && ($complete || $link !== null)
@@ -46,25 +46,5 @@ final class RegistrationConfirmation
             'xp' => $confirmed ? $xp : null,
             'link' => $confirmed ? $link : null,
         ])->render();
-    }
-
-    private static function checkedLink(array $hero): ?string
-    {
-        $path = match ($hero['hero_status'] ?? null) {
-            'invitation_ready' => '/invitations/',
-            'registration_required' => '/onboarding/',
-            default => null,
-        };
-        $url = $hero['next_step_url'] ?? null;
-        $expiry = $hero['next_step_expires_at'] ?? null;
-        $prefix = RegistrationResponse::LOCAL_HERO.$path;
-        if ($path === null || ! is_string($url) || ! str_starts_with($url, $prefix)
-            || ! Str::isUuid(substr($url, strlen($prefix))) || ! is_string($expiry)
-            || ! validator(['expiry' => $expiry], ['expiry' => 'date_format:Y-m-d\TH:i:s.u\Z'])->passes()
-            || $expiry <= now('UTC')->toISOString()) {
-            return null;
-        }
-
-        return $url;
     }
 }

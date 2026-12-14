@@ -31,7 +31,14 @@ return [
         'secret_key' => env('TURNSTILE_SECRET_KEY'),
     ],
 
+    'registration_mail' => [
+        'transport' => env('REGISTRATION_MAIL_TRANSPORT', 'disabled'),
+    ],
+
     'hero' => [
+        'enabled' => env('HERO_API_ENABLED', false),
+        'base_url' => env('HERO_BASE_URL'),
+        'api_key' => env('HERO_API_KEY'),
         'capture_enabled' => env('SIGNUP_RESPONSE_CAPTURE_ENABLED', false),
     ],
 
