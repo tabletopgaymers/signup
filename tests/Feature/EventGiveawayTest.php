@@ -30,7 +30,7 @@ class EventGiveawayTest extends TestCase
             'services.turnstile' => ['site_key' => 'site-key-for-test', 'secret_key' => 'secret-for-test'],
         ]);
         Http::preventStrayRequests();
-        Http::fake(['https://challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response(['success' => true])]);
+        Http::fake(['https://challenges.cloudflare.com/turnstile/v0/siteverify' => Http::response(['success' => true, 'action' => 'register'])]);
         $this->withSession([])->withCookie(config('session.cookie'), session()->getId());
     }
 

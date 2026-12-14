@@ -53,7 +53,7 @@ class NewsletterSyncTest extends TestCase
     public function test_public_acceptance_queues_in_the_database_and_shows_only_the_exact_submission_receipt(): void
     {
         Http::fake([
-            self::SITEVERIFY => Http::response(['success' => true]),
+            self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register']),
             $this->memberUrl().'*' => Http::sequence()->pushResponse($this->absent())->push($this->member('pending')),
             self::HOST.'/lists/testid?*' => $this->audience(),
             self::MEMBERS => Http::response($this->member('pending')),
@@ -103,7 +103,7 @@ class NewsletterSyncTest extends TestCase
 
     public function test_unchecked_or_disabled_leaves_registration_and_giveaway_intact_without_mailchimp_work(): void
     {
-        Http::fake([self::SITEVERIFY => Http::response(['success' => true])]);
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register'])]);
         $event = new Event([
             'name' => 'Fixture', 'start_date' => today('UTC')->toDateString(),
             'stop_date' => today('UTC')->toDateString(), 'timezone' => 'UTC',
@@ -288,7 +288,7 @@ class NewsletterSyncTest extends TestCase
 
     public function test_queue_insert_failure_rolls_back_all_registration_writes_and_allows_a_retry(): void
     {
-        Http::fake([self::SITEVERIFY => Http::response(['success' => true])]);
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register'])]);
         config(['queue.connections.database.after_commit' => true]);
         $event = new Event([
             'name' => 'Fixture', 'start_date' => today('UTC')->toDateString(),
@@ -514,7 +514,7 @@ class NewsletterSyncTest extends TestCase
 
     public function test_fresh_consent_uses_the_new_configured_audience_without_retargeting_old_work(): void
     {
-        Http::fake([self::SITEVERIFY => Http::response(['success' => true])]);
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register'])]);
         $old = $this->recordWork();
         $oldTarget = $old->target_key;
         config(['services.mailchimp.audience_id' => 'other', 'services.mailchimp.audience_name' => 'Other Test']);

@@ -32,7 +32,7 @@ class RegistrationTest extends TestCase
 
     public function test_qr_choice_can_be_overridden_and_a_saved_attempt_can_be_replayed(): void
     {
-        Http::fake([self::SITEVERIFY => Http::response(['success' => true])]);
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register'])]);
         $this->freezeTime();
 
         $form = $this->get('/?source=information-flier');
@@ -40,6 +40,7 @@ class RegistrationTest extends TestCase
             ->assertSee('value="information-flier" selected', escape: false)
             ->assertSee('turnstile/v0/api.js')
             ->assertSee('class="cf-turnstile"', escape: false)
+            ->assertSee('data-action="register"', escape: false)
             ->assertSee('data-appearance="interaction-only"', escape: false)
             ->assertViewHas('newsletter', true);
 
@@ -116,12 +117,61 @@ class RegistrationTest extends TestCase
         Http::assertNothingSent();
     }
 
+    public function test_only_a_verified_registration_action_on_the_expected_host_allows_writes(): void
+    {
+        $this->app->instance('env', 'development');
+        config([
+            'app.url' => 'https://signup.example.test',
+            'services.turnstile.test_mode' => false,
+            'services.mailchimp' => ['enabled' => true, 'audience_id' => 'testid', 'server_prefix' => 'us1'],
+        ]);
+        $date = now('UTC')->toDateString();
+        $event = app(SaveEvent::class)->handle(null, [
+            'name' => 'Action fixture', 'start_date' => $date, 'stop_date' => $date,
+            'timezone' => 'UTC', 'giveaway_enabled' => true,
+        ]);
+        $valid = ['success' => true, 'hostname' => 'signup.example.test', 'action' => 'register'];
+        $rejections = [
+            ['success' => true, 'hostname' => 'signup.example.test'],
+            [...$valid, 'action' => ['register']],
+            [...$valid, 'action' => 'login'],
+            [...$valid, 'action' => 'Register'],
+            [...$valid, 'success' => false, 'error-codes' => ['invalid-input-response']],
+            [...$valid, 'hostname' => 'other.example.test'],
+        ];
+        $sequence = Http::sequence();
+        foreach ($rejections as $result) {
+            $sequence->push($result);
+        }
+        Http::fake([self::SITEVERIFY => $sequence->push($valid)]);
+
+        $answers = [
+            ...$this->attemptFrom($this->get('/')), ...$this->answers(), '_token' => session()->token(),
+            'giveaway_choice' => (string) $event->id, 'newsletter' => '1', 'action' => 'register',
+        ];
+        $tables = ['registrations', 'giveaway_entries', 'newsletter_syncs', 'jobs'];
+        foreach ($rejections as $index => $result) {
+            $this->post('/registrations', [...$answers, 'cf-turnstile-response' => 'invalid-'.$index])
+                ->assertRedirectToRoute('registrations.create')
+                ->assertSessionHasErrors('cf-turnstile-response');
+            foreach ($tables as $table) {
+                $this->assertDatabaseEmpty($table);
+            }
+        }
+
+        $this->post('/registrations', $answers)->assertStatus(303)->assertRedirectContains('/registrations/thank-you?receipt=');
+        foreach ($tables as $table) {
+            $this->assertDatabaseCount($table, 1);
+        }
+        Http::assertSentCount(count($rejections) + 1);
+    }
+
     public function test_rejected_or_unavailable_challenge_allows_a_fresh_token_for_the_same_attempt(): void
     {
         Http::fake([self::SITEVERIFY => Http::sequence()
             ->push(['success' => false, 'error-codes' => ['timeout-or-duplicate']])
             ->pushStatus(503)
-            ->push(['success' => true]),
+            ->push(['success' => true, 'action' => 'register']),
         ]);
 
         $attempt = $this->attemptFrom($this->get('/'));
@@ -141,7 +191,7 @@ class RegistrationTest extends TestCase
 
     public function test_incomplete_turnstile_configuration_blocks_new_writes_and_allows_saved_replay(): void
     {
-        Http::fake([self::SITEVERIFY => Http::response(['success' => true])]);
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register'])]);
         $savedAttempt = $this->attemptFrom($this->get('/'));
         $this->post('/registrations', [...$savedAttempt, ...$this->answers()])->assertStatus(303);
         $keys = config('services.turnstile');
@@ -241,7 +291,7 @@ class RegistrationTest extends TestCase
 
     public function test_stage_browser_exception_requires_the_fixed_session_and_exact_scope(): void
     {
-        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'hostname' => 'stage.example.test'])]);
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register', 'hostname' => 'stage.example.test'])]);
         $admin = $this->stageAdministrator();
         $answers = $this->stageBrowserAnswers(36);
         $attempt = $this->attemptFrom($this->get('/')) + ['_token' => session()->token()];
@@ -281,7 +331,7 @@ class RegistrationTest extends TestCase
 
     public function test_stage_browser_reservation_blocks_native_preemption_and_normalized_duplicate(): void
     {
-        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'hostname' => 'stage.example.test'])]);
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register', 'hostname' => 'stage.example.test'])]);
         $admin = $this->stageAdministrator();
         $this->partialMock(StageRehearsal::class)->shouldReceive('connectedStageWriter')->andReturn(true);
         $date = now('UTC')->toDateString();

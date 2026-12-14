@@ -8,6 +8,8 @@ use Illuminate\Validation\ValidationException;
 
 class TurnstileVerification
 {
+    public const REGISTRATION_ACTION = 'register';
+
     /** Test mode skips the challenge across rendering, validation, and verification. */
     public function isTestMode(): bool
     {
@@ -42,6 +44,7 @@ class TurnstileVerification
         }
 
         if (($result['success'] ?? null) === true
+            && ($result['action'] ?? null) === self::REGISTRATION_ACTION
             && (app()->environment('local', 'testing')
                 || ($result['hostname'] ?? '') === parse_url(config('app.url'), PHP_URL_HOST))) {
             return;
