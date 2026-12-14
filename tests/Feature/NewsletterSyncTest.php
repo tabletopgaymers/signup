@@ -668,6 +668,180 @@ class NewsletterSyncTest extends TestCase
         ];
     }
 
+    public function test_paused_worker_keeps_legacy_and_response_consent_separate_in_both_orders(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $queue = Queue::connection('database');
+        foreach ([true, false] as $legacyFirst) {
+            $email = $legacyFirst ? 'legacy-first@example.test' : 'response-first@example.test';
+            $legacy = function () use ($email) {
+                $sync = $this->recordWork($email, 'Legacy');
+                SyncNewsletterContact::enqueueIfDue($sync->id);
+
+                return Registration::where('email', $email)->where('first_name', 'Legacy')->sole();
+            };
+            if ($legacyFirst) {
+                $old = $legacy();
+            }
+            $new = $this->participant('Response', email: $email);
+            if (! $legacyFirst) {
+                $old = $legacy();
+            }
+            $reads = Http::sequence()->pushResponse($this->absent());
+            if ($legacyFirst) {
+                $reads->push($this->member('pending', $email));
+            } else {
+                $reads->pushResponse($this->absent());
+            }
+            Http::fake([
+                $this->memberUrl($email).'*' => $reads,
+                self::HOST.'/lists/testid?*' => $this->audience(),
+                self::MEMBERS => fn (Request $request) => Http::response($this->member('pending', $request['email_address'])),
+            ]);
+            $this->assertDatabaseCount('jobs', 1);
+            $queue->pop()->fire();
+            $this->assertSame($legacyFirst, $old->refresh()->confirmation_requested);
+            $this->assertSame($legacyFirst ? 'waiting' : 'held', $new->refresh()->response->newsletter_outcome);
+            $this->assertDatabaseCount('jobs', 1);
+            $queue->pop()->fire();
+            $this->assertTrue($old->refresh()->confirmation_requested);
+            $this->assertFalse($new->refresh()->confirmation_requested);
+            $this->assertSame($legacyFirst ? 'pending' : 'held', $new->response->newsletter_outcome);
+            $posts = Http::recorded(fn (Request $request) => $request->method() === 'POST');
+            $this->assertCount(1, $posts);
+            $this->assertSame('Legacy', $posts->first()[0]['merge_fields']['FNAME']);
+            $this->assertDatabaseEmpty('jobs');
+        }
+    }
+
+    public function test_uncertain_legacy_write_stays_lookup_only_after_fresh_consent(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $sync = $this->recordWork();
+        SyncNewsletterContact::enqueueIfDue($sync->id);
+        Http::fake([
+            $this->memberUrl().'*' => Http::sequence()->pushResponse($this->absent())->pushResponse($this->absent()),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+            self::MEMBERS => Http::failedConnection(),
+        ]);
+        $queue = Queue::connection('database');
+        $queue->pop()->fire();
+        $this->assertTrue($sync->refresh()->write_uncertain);
+        $new = $this->participant('Later');
+        $this->travel(16)->seconds();
+        $queue->pop()->fire();
+        $this->assertSame('reconciliation_absent', $sync->refresh()->outcome);
+        $this->assertTrue($sync->write_uncertain);
+        $this->assertSame('held', $new->refresh()->response->newsletter_outcome);
+        $this->assertSame('held', $this->participant('Still held')->response->newsletter_outcome);
+        $this->assertDatabaseEmpty('jobs');
+        $this->assertCount(1, Http::recorded(fn (Request $request) => $request->method() === 'POST'));
+    }
+
+    public function test_copied_work_is_inert_and_audience_changes_do_not_reassign_outcomes(): void
+    {
+        $original = $this->participant('First');
+        $sync = NewsletterSync::sole();
+        $job = new SyncNewsletterContact($sync->id, $sync->queue_token);
+        foreach (['stage', 'production'] as $env) {
+            $this->app->instance('env', $env);
+            $job->handle(app(MailchimpAudience::class));
+            $this->assertSame(0, $sync->refresh()->attempts);
+        }
+        $this->app->instance('env', 'testing');
+        config(['services.mailchimp.audience_id' => 'other']);
+        $new = $this->participant('Second');
+        $queue = Queue::connection('database');
+        $queue->pop()->fire();
+        $this->assertSame('held', $original->refresh()->response->newsletter_outcome);
+        $this->assertSame('waiting', $new->refresh()->response->newsletter_outcome);
+        Http::assertNothingSent();
+        Http::fake([self::HOST.'/lists/other/members/*' => Http::response(['list_id' => 'other'] + $this->member('archived'))]);
+        $queue->pop()->fire();
+        $this->assertSame('archived', $new->refresh()->response->newsletter_outcome);
+        $this->assertSame('held', $original->refresh()->response->newsletter_outcome);
+        Http::assertSentCount(1);
+    }
+
+    private function participant(string $name, bool $consent = true, string $email = self::EMAIL): Registration
+    {
+        config(['services.hero.capture_enabled' => true, 'services.turnstile.test_mode' => true]);
+
+        return app(SubmitRegistration::class)->handle((string) Str::uuid(), [
+            'first_name' => $name, 'last_name' => 'Fixture', 'email' => $email, 'newsletter' => $consent,
+        ]);
+    }
+
+    public function test_newsletter_results_belong_only_to_the_claimed_consent_and_target(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $first = $this->participant('First');
+        $second = $this->participant('Second');
+        $unchecked = $this->participant('Declined', false);
+        $late = null;
+        Http::fake([$this->memberUrl().'*' => function () use (&$late) {
+            if ($late === null) {
+                $late = $this->participant('Later');
+
+                return Http::response($this->member('pending'));
+            }
+
+            return Http::response($this->member('subscribed'));
+        }]);
+        $queue = Queue::connection('database');
+        $this->assertDatabaseCount('jobs', 1);
+        $queue->pop()->fire();
+        foreach ([$first, $second] as $row) {
+            $this->assertSame('pending', $row->refresh()->response->newsletter_outcome);
+            $this->assertStringContainsString('Hello '.$row->first_name.'!', RegistrationConfirmation::render($row));
+            $this->assertStringContainsString('original Mailchimp confirmation', RegistrationConfirmation::render($row));
+        }
+        $this->assertNull($unchecked->refresh()->response->newsletter_outcome);
+        $this->assertSame('waiting', $late->refresh()->response->newsletter_outcome);
+        $queue->pop()->fire();
+        $this->assertSame('subscribed', $late->refresh()->response->newsletter_outcome);
+        $this->assertSame('pending', $first->refresh()->response->newsletter_outcome);
+        $this->assertDatabaseEmpty('jobs');
+        Http::assertSentCount(2);
+    }
+
+    public function test_response_retry_wording_ends_at_exhaustion_and_unsafe_writes_stay_held(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $row = $this->participant('Held');
+        Http::fake([
+            $this->memberUrl().'*' => Http::sequence()->push([], 503)->push([], 503)
+                ->push($this->member('transactional'))->pushResponse($this->absent()),
+            self::HOST.'/lists/testid?*' => $this->audience(),
+        ]);
+        $queue = Queue::connection('database');
+        $queue->pop()->fire();
+        $this->assertStringContainsString('We’ll try again', RegistrationConfirmation::render($row->refresh()));
+        config(['services.mailchimp.enabled' => false]);
+        $this->assertStringContainsString('sign up yourself', RegistrationConfirmation::render($row));
+        config(['services.mailchimp.enabled' => true]);
+        $sync = NewsletterSync::sole();
+        $sync->forceFill(['attempts' => NewsletterSync::MAX_ATTEMPTS - 1])->save();
+        $this->travel(15)->seconds();
+        $queue->pop()->fire();
+        $this->assertSame('held', $row->refresh()->response->newsletter_outcome);
+        $this->assertStringContainsString('sign up yourself', RegistrationConfirmation::render($row));
+        foreach (['conditional_write_unverified', 'archive_guard_unverified'] as $index => $reason) {
+            if ($index === 0) {
+                // Start a separate scenario after the exhausted budget above.
+                $sync->forceFill(['state' => 'complete'])->save();
+            }
+            $next = $this->participant('Another');
+            $queue->pop()->fire();
+            $this->assertSame($reason, $sync->refresh()->outcome);
+            $this->assertSame($index === 0 ? 'transactional' : null, $next->refresh()->response->newsletter_status);
+            $this->assertSame('held', $next->response->newsletter_outcome);
+            $this->assertFalse($next->confirmation_requested);
+        }
+        Http::assertSentCount(5);
+        Http::assertNotSent(fn (Request $request) => $request->method() !== 'GET');
+    }
+
     private function submit(bool $newsletter = true, ?Event $event = null): string
     {
         $form = $this->get('/')->assertOk();

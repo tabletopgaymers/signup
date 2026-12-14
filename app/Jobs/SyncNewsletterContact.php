@@ -29,6 +29,9 @@ class SyncNewsletterContact implements ShouldQueue
 
     private const MAX_QUEUE_TIMESTAMP = 4294967295;
 
+    /** IDs stay in this worker's memory. The durable claim token fences all result writes. */
+    private array $participants = [];
+
     public int $timeout = 25;
 
     // Reservations and deferrals are transport attempts. Only the durable claim spends the provider budget.
@@ -92,11 +95,23 @@ class SyncNewsletterContact implements ShouldQueue
 
             return;
         }
-        $lookupOnly = $claim->attempts > NewsletterSync::MAX_ATTEMPTS;
+        $lookupOnly = $claim->attempts > NewsletterSync::MAX_ATTEMPTS || $claim->write_uncertain;
         $creating = false;
         try {
             $result = $audience->lookup($registration, verifyAbsence: ! $lookupOnly);
-            if (! $lookupOnly && $result['outcome'] === 'absent') {
+            if ($claim->response_mode && $result['outcome'] === 'existing') {
+                // A read cannot authorize a concurrent transactional-to-pending transition.
+                if (($result['member_status'] ?? null) === 'transactional') {
+                    $result['outcome'] = 'conditional_write_unverified';
+                } elseif (! isset($result['member_status'])) {
+                    $result['outcome'] = 'unknown_member_status';
+                }
+            }
+            if ($claim->response_mode && ! $lookupOnly && $result['outcome'] === 'absent') {
+                // Absence alone cannot rule out an archived contact on the new path.
+                $result['outcome'] = 'archive_guard_unverified';
+            }
+            if (! $claim->response_mode && ! $lookupOnly && $result['outcome'] === 'absent') {
                 // An opted-in submission may arrive while lookup is running. Use the latest
                 // registration at the last claim check before the create request.
                 $latest = $this->currentRegistration($claim->claim_token);
@@ -111,7 +126,10 @@ class SyncNewsletterContact implements ShouldQueue
             }
         } catch (Throwable) {
             // Provider/client exceptions may contain the request, including credentials and contact data.
-            $result = ['outcome' => 'unexpected_client_failure', 'retry' => 0, 'ambiguous_create' => $creating];
+            $result = ['outcome' => 'unexpected_client_failure', 'retry' => 0];
+            if ($creating) {
+                $result['ambiguous_create'] = true;
+            }
         }
         if ($lookupOnly && $result['outcome'] !== 'existing') {
             $result['outcome'] = $result['outcome'] === 'absent' ? 'reconciliation_absent' : 'reconciliation_failed';
@@ -123,7 +141,7 @@ class SyncNewsletterContact implements ShouldQueue
     private function claim(): ?NewsletterSync
     {
         return DB::transaction(function (): ?NewsletterSync {
-            $sync = NewsletterSync::where('state', 'pending')->lockForUpdate()->find($this->syncId);
+            $sync = NewsletterSync::localOrigin()->where('state', 'pending')->lockForUpdate()->find($this->syncId);
             if ($sync === null) {
                 return null;
             }
@@ -148,6 +166,7 @@ class SyncNewsletterContact implements ShouldQueue
             if ($sync->attempts > NewsletterSync::MAX_ATTEMPTS) {
                 $sync->state = 'failed';
                 $sync->outcome = 'retry_exhausted';
+                $sync->waitingResponses()->update(['newsletter_outcome' => 'held']);
                 $sync->http_status = null;
                 $sync->next_attempt_at = $sync->dispatch_after = $sync->claim_until = $sync->claim_token = null;
                 $sync->queue_token = null;
@@ -157,6 +176,15 @@ class SyncNewsletterContact implements ShouldQueue
                 return null;
             }
 
+            $this->participants = [];
+            if ($sync->response_mode) {
+                $waiting = $sync->waitingResponses()->orderBy('id')->pluck('registration_id', 'id');
+                $this->participants = $waiting->keys()->all();
+                if ($waiting->isNotEmpty()) {
+                    // The shared pointer may now belong to a queued legacy opt-in. Read for this cohort only.
+                    $sync->setRelation('latestRegistration', Registration::findOrFail($waiting->last()));
+                }
+            }
             // This lease outlasts the worker and HTTP timeouts. Its token fences late results.
             $sync->attempts++;
             $sync->claim_token = (string) Str::uuid();
@@ -173,13 +201,26 @@ class SyncNewsletterContact implements ShouldQueue
             $sync = $this->lockedClaim($token);
 
             // Leave room for the bounded create request before another worker can reclaim this address.
-            return $sync !== null && $sync->claim_until > now('UTC')->addSeconds(8) ? $sync->latestRegistration : null;
+            if ($sync === null || $sync->claim_until <= now('UTC')->addSeconds(8) || $sync->response_mode) {
+                return null;
+            }
+            $legacy = $sync->latestRegistration;
+            if ($sync->write_uncertain || ! $legacy->newsletter || $legacy->response()->exists()
+                || $legacy->email_key !== $sync->email_key || $sync->target_key !== MailchimpAudience::targetKey()
+                || ($legacy->newsletter_target_key !== null && $legacy->newsletter_target_key !== $sync->target_key)) {
+                return null;
+            }
+            // A crash after sending must leave a read-only reconciliation, even with fresh consent.
+            $sync->write_uncertain = true;
+            $sync->save();
+
+            return $legacy;
         }, attempts: 3);
     }
 
     private function lockedClaim(string $token): ?NewsletterSync
     {
-        $sync = NewsletterSync::where('claim_token', $token)->lockForUpdate()->find($this->syncId);
+        $sync = NewsletterSync::localOrigin()->where('claim_token', $token)->lockForUpdate()->find($this->syncId);
 
         return $sync !== null && $sync->claim_until > now('UTC') ? $sync : null;
     }
@@ -207,6 +248,11 @@ class SyncNewsletterContact implements ShouldQueue
                 $outcome = NewsletterSync::RETRY_AFTER_OUT_OF_RANGE;
                 $delay = null;
             }
+            if (isset($result['ambiguous_create'])) {
+                $sync->write_uncertain = $result['ambiguous_create'];
+            } elseif (in_array($outcome, ['existing', 'confirmation_requested'], true)) {
+                $sync->write_uncertain = false;
+            }
             $sync->claim_token = $sync->claim_until = $sync->dispatch_after = $sync->next_attempt_at = null;
             $sync->handled_registration_id = $registration->id;
             $sync->outcome = $outcome;
@@ -228,6 +274,7 @@ class SyncNewsletterContact implements ShouldQueue
                     'request_id' => $result['request_id'] ?? null,
                 ]);
             }
+            $this->saveResponses($sync, $result);
             if ($sync->state !== 'pending') {
                 $sync->queue_token = null;
             }
@@ -236,6 +283,44 @@ class SyncNewsletterContact implements ShouldQueue
                 $this->releaseOwned($sync, $sync->next_attempt_at);
             }
         }, attempts: 3);
+    }
+
+    /** Settle only the consent set observed before the lookup. Later opt-ins require their own read. */
+    private function saveResponses(NewsletterSync $sync, array $result): void
+    {
+        $status = $result['member_status'] ?? null;
+        $outcome = match ($sync->state) {
+            'pending' => 'retrying',
+            'complete' => $status ?? 'held',
+            default => 'held',
+        };
+        if ($this->participants !== []) {
+            $sync->waitingResponses()->whereKey($this->participants)->update([
+                'newsletter_status' => $status, 'newsletter_outcome' => $outcome,
+            ]);
+        }
+        if ($sync->state === 'pending') {
+            return;
+        }
+
+        $later = $sync->waitingResponses();
+        if (! $sync->canRefresh()) {
+            $later->update(['newsletter_outcome' => 'held']);
+
+            return;
+        }
+        // Alternate modes only after safe settlement. Each gets a fresh lookup and its own result.
+        if ($sync->response_mode && ! $sync->latestRegistration->response()->exists()) {
+            $sync->response_mode = false;
+        } elseif ($id = $later->orderByDesc('id')->value('registration_id')) {
+            $sync->response_mode = true;
+            $sync->latest_registration_id = $id;
+        } else {
+            return;
+        }
+        $sync->state = 'pending';
+        $sync->attempts = 0;
+        $sync->next_attempt_at = now('UTC');
     }
 
     private static function enqueueOwned(NewsletterSync $sync, Connection $connection, CarbonInterface $readyAt): void
@@ -293,7 +378,7 @@ class SyncNewsletterContact implements ShouldQueue
     private function relinquishQueue(): void
     {
         if ($this->queueToken !== null) {
-            NewsletterSync::where('queue_token', $this->queueToken)->whereKey($this->syncId)
+            NewsletterSync::localOrigin()->where('queue_token', $this->queueToken)->whereKey($this->syncId)
                 ->update(['queue_token' => null, 'dispatch_after' => null]);
         }
     }

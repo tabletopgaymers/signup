@@ -2,6 +2,7 @@
 
 namespace App\Models;
 
+use App\Services\MailchimpAudience;
 use Illuminate\Database\Eloquent\Attributes\Scope;
 use Illuminate\Database\Eloquent\Builder;
 use Illuminate\Database\Eloquent\Model;
@@ -42,6 +43,24 @@ class Registration extends Model
     public static function currentSourceKey(mixed $source): ?string
     {
         return $source === 'talked-with-volunteer' ? 'volunteer' : (is_string($source) ? $source : null);
+    }
+
+    /** A stored outage is not a promise if the target or retry schedule changed before rendering. */
+    public function newsletterInstruction(): ?string
+    {
+        if (! $this->newsletter) {
+            return null;
+        }
+        $outcome = $this->response?->newsletter_outcome;
+        if ($outcome !== 'retrying') {
+            return $outcome ?? 'held';
+        }
+
+        return config('services.mailchimp.enabled') === true && $this->newsletter_target_key !== null
+            && $this->newsletter_target_key === MailchimpAudience::targetKey()
+            && NewsletterSync::localOrigin()->where('email_key', $this->email_key)
+                ->where('target_key', $this->newsletter_target_key)->where('state', 'pending')
+                ->whereNotNull('next_attempt_at')->exists() ? 'retrying' : 'held';
     }
 
     public function response(): HasOne

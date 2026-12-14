@@ -129,7 +129,12 @@ class MailchimpAudience
             return ['outcome' => 'member_mismatch', 'status' => 200];
         }
 
-        return ['outcome' => $created && $status === 'pending' ? 'confirmation_requested' : 'existing', 'status' => 200];
+        return [
+            'outcome' => $created && $status === 'pending' ? 'confirmation_requested' : 'existing',
+            'member_status' => in_array($status, ['pending', 'subscribed', 'unsubscribed', 'archived', 'cleaned', 'transactional'], true)
+                ? $status : null,
+            'status' => 200,
+        ];
     }
 
     private function failure(?Response $response, string $outcome): array

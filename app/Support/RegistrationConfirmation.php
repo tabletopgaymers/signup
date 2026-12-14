@@ -39,7 +39,7 @@ final class RegistrationConfirmation
         return view('registrations.confirmation', [
             'firstName' => $payload['first_name'],
             'giveaway' => $response->giveaway_event_name,
-            'newsletter' => $registration->newsletter ? ($newsletter ?? 'held') : null,
+            'newsletter' => $registration->newsletter ? ($newsletter ?? $registration->newsletterInstruction()) : null,
             'heroOrigin' => $response->hero_target,
             'eventName' => $payload['event_id'] === 0 ? null : $payload['event_name'],
             'heroStatus' => $confirmed ? $status : null,

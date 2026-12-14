@@ -38,7 +38,7 @@ Artisan::command('newsletter:recover {--retry= : ID of a held newsletter sync to
     $id = $this->option('retry');
     if ($id !== null) {
         $target = MailchimpAudience::targetKey();
-        if ($target === null || ! ctype_digit($id) || ! NewsletterSync::whereKey($id)->where('state', 'failed')
+        if ($target === null || ! ctype_digit($id) || ! NewsletterSync::localOrigin()->whereKey($id)->where('state', 'failed')
             ->where('target_key', $target)->where('attempts', '<=', NewsletterSync::MAX_ATTEMPTS)
             ->where(fn ($sync) => $sync->whereNull('outcome')->orWhere('outcome', '!=', NewsletterSync::RETRY_AFTER_OUT_OF_RANGE))
             ->update([

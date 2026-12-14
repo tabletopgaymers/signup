@@ -66,6 +66,8 @@ class RegistrationResponse extends Model
             'accepted_at' => $registration->accepted_at->toISOString(),
             'dry_run' => false,
         ];
+        // No consent means no section. A disabled or unconfigured provider earns no retry promise.
+        $response->newsletter_outcome = $registration->newsletter ? 'held' : null;
         $response->giveaway_event_id = $giveaway?->id;
         $response->giveaway_event_name = $giveaway?->name;
         if ($response->transport === 'capture-only') {
@@ -75,6 +77,7 @@ class RegistrationResponse extends Model
             $response->hero_deadline = $registration->accepted_at->addHours(24);
         }
         $registration->response()->save($response);
+        $registration->setRelation('response', $response);
         if ($response->hero_state === 'pending') {
             ResolveHeroRegistration::enqueue($response);
         }

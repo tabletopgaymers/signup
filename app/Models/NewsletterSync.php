@@ -25,6 +25,8 @@ class NewsletterSync extends Model
     protected function casts(): array
     {
         return [
+            'response_mode' => 'boolean',
+            'write_uncertain' => 'boolean',
             'attempts' => 'integer',
             'next_attempt_at' => 'immutable_datetime',
             'dispatch_after' => 'immutable_datetime',
@@ -37,6 +39,28 @@ class NewsletterSync extends Model
         return $this->belongsTo(Registration::class, 'latest_registration_id');
     }
 
+    /** Null origin belongs to pre-rollout legacy rows. Never run copied work on Stage. */
+    #[Scope]
+    protected function localOrigin(Builder $query): void
+    {
+        if (app()->environment('stage')) {
+            $query->whereRaw('1 = 0');
+
+            return;
+        }
+        $query->where(fn (Builder $origin) => $origin->where('origin', app()->environment())
+            ->orWhere(fn (Builder $legacy) => $legacy->whereNull('origin')->where('response_mode', false)));
+    }
+
+    /** The worker snapshots these IDs under the sync lock, never matching by the latest registration alone. */
+    public function waitingResponses(): Builder
+    {
+        return RegistrationResponse::where('origin', app()->environment())
+            ->whereIn('newsletter_outcome', ['waiting', 'retrying'])
+            ->whereIn('registration_id', Registration::select('id')->where('newsletter', true)
+                ->where('email_key', $this->email_key)->where('newsletter_target_key', $this->target_key));
+    }
+
     /** Called in the registration transaction. The no-op upsert creates or locks work for this target and address. */
     public static function record(Registration $registration): self
     {
@@ -46,9 +70,12 @@ class NewsletterSync extends Model
             // Record the exact audience of this consent in the same transaction as its work and job.
             $registration->forceFill(['newsletter_target_key' => $target])->save();
         }
+        $response = $registration->response;
         self::upsert([[
+            'response_mode' => $response !== null,
             'email_key' => $registration->email_key,
             'target_key' => $target,
+            'origin' => app()->environment(),
             'latest_registration_id' => $registration->id,
             'state' => $configured ? 'pending' : 'failed',
             'outcome' => $configured ? null : 'configuration',
@@ -56,22 +83,47 @@ class NewsletterSync extends Model
         ]], ['target_key', 'email_key'], ['email_key']);
         $sync = self::query()->where('target_key', $target)->where('email_key', $registration->email_key)
             ->lockForUpdate()->sole();
+        if ($sync->origin !== null && $sync->origin !== app()->environment()) {
+            return $sync;
+        }
         if ($sync->latest_registration_id !== $registration->id) {
             $previous = $sync->latestRegistration()->lockForUpdate()->firstOrFail();
-            if ([$registration->accepted_at, $registration->id] > [$previous->accepted_at, $previous->id]) {
+            $newer = [$registration->accepted_at, $registration->id] > [$previous->accepted_at, $previous->id];
+            if (($newer || $response) && $sync->canRefresh()) {
                 $sync->latest_registration_id = $registration->id;
-                if ($sync->state === 'complete') {
-                    // Mailchimp can remove unconfirmed contacts. A later opt-in needs a fresh lookup.
-                    $sync->state = 'pending';
-                    $sync->attempts = 0;
-                    $sync->next_attempt_at = $registration->accepted_at;
-                    $sync->handled_registration_id = $sync->outcome = $sync->http_status = null;
+                $sync->response_mode = $response !== null;
+                $sync->state = 'pending';
+                $sync->attempts = 0;
+                $sync->next_attempt_at = $registration->accepted_at;
+                $sync->handled_registration_id = $sync->outcome = $sync->http_status = null;
+            } elseif (! $sync->canRefresh()) {
+                // Waiting responses have their own IDs. Reserve the shared pointer for any outstanding
+                // legacy consent without changing the mode of an already queued or in-flight lookup.
+                $previousLegacy = ! $previous->response()->exists();
+                $incomingLegacy = $response === null;
+                if ($previousLegacy === $incomingLegacy ? $newer : $incomingLegacy) {
+                    $sync->latest_registration_id = $registration->id;
                 }
-                $sync->save();
             }
         }
+        if ($response && $configured && $registration->newsletter && $response->origin === app()->environment()) {
+            $sync->origin = app()->environment();
+            if ($sync->state === 'pending') {
+                $response->forceFill(['newsletter_outcome' => 'waiting'])->save();
+            }
+        }
+        $sync->save();
 
         return $sync;
+    }
+
+    /** New consent never releases a previous ambiguous write or overrides an exhausted provider budget. */
+    public function canRefresh(): bool
+    {
+        return ! $this->write_uncertain && ($this->state === 'complete'
+            || ($this->state === 'failed' && in_array($this->outcome, [
+                'conditional_write_unverified', 'archive_guard_unverified',
+            ], true)));
     }
 
     /** Expired claims are eligible for reconciliation by the same lookup-first worker. */
@@ -79,7 +131,7 @@ class NewsletterSync extends Model
     protected function due(Builder $query, CarbonInterface $now): void
     {
         $instant = $now->format('Y-m-d H:i:s.u');
-        $query->where('state', 'pending')->where('next_attempt_at', '<=', $instant)
+        $query->localOrigin()->where('state', 'pending')->where('next_attempt_at', '<=', $instant)
             ->where(fn (Builder $claim) => $claim->whereNull('claim_until')->orWhere('claim_until', '<=', $instant));
     }
 
