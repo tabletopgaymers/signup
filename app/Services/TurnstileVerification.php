@@ -13,7 +13,7 @@ class TurnstileVerification
     /** Test mode skips the challenge across rendering, validation, and verification. */
     public function isTestMode(): bool
     {
-        return config('services.turnstile.test_mode') === true;
+        return ! app()->environment('stage') && config('services.turnstile.test_mode') === true;
     }
 
     public function isReady(): bool

@@ -5,10 +5,12 @@ namespace Tests\Feature;
 use App\Actions\SaveEvent;
 use App\Models\Registration;
 use App\Models\User;
+use App\Providers\AppServiceProvider;
 use App\Support\StageRehearsal;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
 use Illuminate\Support\Facades\Http;
+use Illuminate\Support\Facades\Mail;
 use Illuminate\Support\Facades\RateLimiter;
 use Illuminate\Support\Str;
 use Illuminate\Testing\TestResponse;
@@ -239,6 +241,54 @@ class RegistrationTest extends TestCase
 
         $this->assertDatabaseCount('registrations', 2);
         Http::assertNothingSent();
+    }
+
+    public function test_stage_requires_siteverify_and_records_consent_without_provider_work_despite_stale_flags(): void
+    {
+        $this->app->instance('env', 'stage');
+        config([
+            'app.url' => 'https://stage.example.test',
+            'services.turnstile.test_mode' => true,
+            'services.microsoft.test_mode' => true,
+            'services.mailchimp.enabled' => true,
+        ]);
+        (new AppServiceProvider($this->app))->register();
+        $this->assertTrue(config('services.turnstile.test_mode'));
+        $this->assertFalse(config('services.mailchimp.enabled'));
+        Mail::fake();
+        Http::fake([self::SITEVERIFY => Http::sequence()
+            ->push(['success' => false])
+            ->push(['success' => true, 'hostname' => 'stage.example.test', 'action' => 'register'])
+            ->push(['success' => false])
+            ->push(['success' => true, 'hostname' => 'stage.example.test', 'action' => 'register']),
+        ]);
+
+        foreach ([null, str_repeat('a', 32)] as $index => $preparation) {
+            config(['release.preparation_id' => $preparation]);
+            $this->get('/mstest')->assertNotFound();
+            $this->post('/mstest', ['email' => 'fixture@tabletopgaymers.org'])->assertNotFound();
+            $form = $this->get('/')->assertOk()->assertSee('turnstile/v0/api.js')
+                ->assertSee('data-action="register"', escape: false);
+            $answers = [...$this->attemptFrom($form), ...$this->answers(), 'newsletter' => '1'];
+            $this->post('/registrations', $answers)->assertStatus(419);
+            $answers['_token'] = session()->token();
+            unset($answers['cf-turnstile-response']);
+            $this->post('/registrations', $answers)->assertSessionHasErrors('cf-turnstile-response');
+            Http::assertSentCount(2 * $index);
+            $this->post('/registrations', $answers + ['cf-turnstile-response' => 'rejected'])
+                ->assertSessionHasErrors('cf-turnstile-response');
+            $this->assertDatabaseCount('registrations', $index);
+            $this->post('/registrations', $answers + ['cf-turnstile-response' => 'accepted'])
+                ->assertStatus(303)->assertRedirectToRoute('registrations.thank-you');
+            $this->assertDatabaseHas('registrations', [
+                'submission_attempt_id' => $answers['submission_attempt_id'], 'newsletter' => true,
+            ]);
+        }
+
+        Http::assertSentCount(4);
+        $this->assertDatabaseEmpty('newsletter_syncs');
+        $this->assertDatabaseEmpty('jobs');
+        Mail::assertNothingOutgoing();
     }
 
     public function test_attempt_signature_is_bound_to_the_issuing_session(): void
