@@ -56,7 +56,8 @@ final class HeroClient
             : new HeroResult(HeroError::Blocked);
     }
 
-    private function ready(?RegistrationResponse $work = null): bool
+    /** Dispatch and workers must verify the target before reading a stored payload. */
+    public function ready(?RegistrationResponse $work = null): bool
     {
         $origin = match (app()->environment()) {
             'local', 'testing' => RegistrationResponse::LOCAL_HERO,

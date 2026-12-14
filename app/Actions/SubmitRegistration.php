@@ -36,7 +36,8 @@ class SubmitRegistration
         return DB::transaction(function () use ($attemptId, $answers, $browserCase, $emailKey, $heroEntry): Registration {
             $answer = isset($answers['giveaway_answer']) ? (bool) $answers['giveaway_answer'] : null;
             $event = null;
-            if ($browserCase !== null || $answer !== true) {
+            // Order overlapping Hero submissions before assigning the acceptance instant, including direct entries.
+            if ($browserCase !== null || $answer !== true || RegistrationResponse::workEnabled()) {
                 // The calendar lock orders omitted answers with backfill and serializes reserved addresses across verification paths.
                 DB::table('event_calendar')->where('id', 1)->lockForUpdate()->sole();
             }

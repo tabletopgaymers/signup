@@ -39,6 +39,7 @@ return [
         'enabled' => env('HERO_API_ENABLED', false),
         'base_url' => env('HERO_BASE_URL'),
         'api_key' => env('HERO_API_KEY'),
+        'work_enabled' => env('SIGNUP_HERO_WORK_ENABLED', false),
         'capture_enabled' => env('SIGNUP_RESPONSE_CAPTURE_ENABLED', false),
     ],
 

@@ -2,6 +2,8 @@
 
 namespace App\Models;
 
+use App\Jobs\ResolveHeroRegistration;
+use App\Services\HeroClient;
 use Illuminate\Database\Eloquent\Model;
 use Illuminate\Support\Str;
 
@@ -13,17 +15,32 @@ class RegistrationResponse extends Model
 
     protected $dateFormat = 'Y-m-d H:i:s.u';
 
-    protected $hidden = ['hero_payload', 'hero_request_id'];
+    protected $hidden = ['hero_payload', 'hero_request_id', 'hero_result'];
 
     protected function casts(): array
     {
-        return ['hero_payload' => 'encrypted:array', 'settled_at' => 'immutable_datetime'];
+        return [
+            'hero_payload' => 'encrypted:array',
+            'hero_result' => 'encrypted:array',
+            'hero_deadline' => 'immutable_datetime',
+            'hero_due_at' => 'immutable_datetime',
+            'hero_claim_until' => 'immutable_datetime',
+            'settled_at' => 'immutable_datetime',
+        ];
     }
 
-    /** The receipt preview and capture path share the same default-off, non-delivering rollout gate. */
+    /** Keep outbound rehearsal separate from inert capture history until production cutover. */
+    public static function workEnabled(): bool
+    {
+        return app()->environment('local', 'testing') && config('services.hero.work_enabled') === true
+            && config('services.hero.capture_enabled') === false
+            && config('services.registration_mail.transport') === 'smtp' && app(HeroClient::class)->ready();
+    }
+
+    /** Both modes use the private receipt flow. Only explicit Hero work may enqueue. */
     public static function captureEnabled(): bool
     {
-        return app()->environment('local', 'testing') && config('services.hero.capture_enabled') === true;
+        return self::workEnabled() || (app()->environment('local', 'testing') && config('services.hero.capture_enabled') === true);
     }
 
     /** SubmitRegistration holds the selected event or calendar lock. No delivery is scheduled for local captures. */
@@ -38,7 +55,7 @@ class RegistrationResponse extends Model
         $response->hero_request_id = (string) Str::uuid();
         $response->origin = app()->environment();
         $response->hero_target = self::LOCAL_HERO;
-        $response->transport = 'capture-only';
+        $response->transport = self::workEnabled() ? 'smtp' : 'capture-only';
         $response->hero_event_id = $event?->id ?? 0;
         $response->hero_payload = [
             'email_address' => $registration->email,
@@ -51,8 +68,16 @@ class RegistrationResponse extends Model
         ];
         $response->giveaway_event_id = $giveaway?->id;
         $response->giveaway_event_name = $giveaway?->name;
-        $response->settled_at = $registration->accepted_at;
+        if ($response->transport === 'capture-only') {
+            $response->settled_at = $registration->accepted_at;
+        } else {
+            $response->hero_state = 'pending';
+            $response->hero_deadline = $registration->accepted_at->addHours(24);
+        }
         $registration->response()->save($response);
+        if ($response->hero_state === 'pending') {
+            ResolveHeroRegistration::enqueue($response);
+        }
     }
 
     private static function attribution(Registration $registration): ?Event
