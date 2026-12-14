@@ -7,6 +7,8 @@ use Illuminate\Support\Str;
 
 class RegistrationResponse extends Model
 {
+    public const LOCAL_HERO = 'https://tg-hero.test';
+
     public $timestamps = false;
 
     protected $dateFormat = 'Y-m-d H:i:s.u';
@@ -18,10 +20,16 @@ class RegistrationResponse extends Model
         return ['hero_payload' => 'encrypted:array', 'settled_at' => 'immutable_datetime'];
     }
 
+    /** The receipt preview and capture path share the same default-off, non-delivering rollout gate. */
+    public static function captureEnabled(): bool
+    {
+        return app()->environment('local', 'testing') && config('services.hero.capture_enabled') === true;
+    }
+
     /** SubmitRegistration holds the selected event or calendar lock. No delivery is scheduled for local captures. */
     public static function capture(Registration $registration, ?Event $giveaway, bool $heroEntry): void
     {
-        if (! app()->environment('local', 'testing') || config('services.hero.capture_enabled') !== true) {
+        if (! self::captureEnabled()) {
             return;
         }
 
@@ -29,7 +37,7 @@ class RegistrationResponse extends Model
         $response = new self;
         $response->hero_request_id = (string) Str::uuid();
         $response->origin = app()->environment();
-        $response->hero_target = 'https://tg-hero.test';
+        $response->hero_target = self::LOCAL_HERO;
         $response->transport = 'capture-only';
         $response->hero_event_id = $event?->id ?? 0;
         $response->hero_payload = [

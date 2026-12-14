@@ -6,6 +6,7 @@ use App\Actions\SubmitRegistration;
 use App\Http\Requests\StoreRegistrationRequest;
 use App\Models\Event;
 use App\Models\Registration;
+use App\Models\RegistrationResponse;
 use App\Services\TurnstileVerification;
 use Illuminate\Contracts\Cache\LockTimeoutException;
 use Illuminate\Http\JsonResponse;
@@ -79,6 +80,11 @@ class RegistrationController extends Controller
             $saved = $submit->handle($attemptId, app(StoreRegistrationRequest::class)->validated(), $request->user(), $heroEntry);
         }
 
+        // The new flow never issues a public status handle, including for replays after capture is disabled.
+        if (RegistrationResponse::captureEnabled() || ($saved->newsletter && $saved->response()->exists())) {
+            return redirect()->route('registrations.thank-you', status: 303)->header('Cache-Control', 'private, no-store');
+        }
+
         $receipt = [];
         $now = now()->timestamp;
         $expires = $saved->accepted_at->timestamp + 1800;
@@ -97,7 +103,7 @@ class RegistrationController extends Controller
 
     public function thankYou(Request $request): Response
     {
-        $receipt = $this->boundNewsletterReceipt($request);
+        $receipt = RegistrationResponse::captureEnabled() ? null : $this->boundNewsletterReceipt($request);
 
         return response()->view('registrations.thank-you', [
             'newsletterReceipt' => $receipt,
@@ -107,6 +113,8 @@ class RegistrationController extends Controller
 
     public function newsletterReceipt(Request $request): JsonResponse
     {
+        abort_if(RegistrationResponse::captureEnabled(), 404, headers: ['Cache-Control' => 'private, no-store']);
+
         return response()->json([
             'confirmation_requested' => $this->confirmationRequested($this->boundNewsletterReceipt($request)),
         ], headers: ['Cache-Control' => 'private, no-store']);

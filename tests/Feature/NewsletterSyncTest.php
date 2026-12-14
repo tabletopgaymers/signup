@@ -8,6 +8,7 @@ use App\Models\Event;
 use App\Models\NewsletterSync;
 use App\Models\Registration;
 use App\Services\MailchimpAudience;
+use App\Support\RegistrationConfirmation;
 use GuzzleHttp\Promise\PromiseInterface;
 use Illuminate\Database\QueryException;
 use Illuminate\Foundation\Testing\RefreshDatabase;
@@ -99,6 +100,53 @@ class NewsletterSyncTest extends TestCase
         $this->withCookie(config('session.cookie'), session()->getId())
             ->getJson($this->statusUrl($receipt))->assertExactJson(['confirmation_requested' => false]);
         $this->get($this->receiptUrl($receipt))->assertViewHas('newsletterReceipt', null);
+    }
+
+    public function test_captured_confirmations_keep_personal_results_out_of_public_receipts(): void
+    {
+        Http::fake([self::SITEVERIFY => Http::response(['success' => true, 'action' => 'register'])]);
+        config(['services.hero.capture_enabled' => true]);
+        $id = $this->submit();
+        $registration = Registration::sole();
+        $public = $this->get($this->receiptUrl($id))->assertOk()->assertHeader('Cache-Control', 'no-store, private')
+            ->assertSee('Thank you for registering!')->assertDontSee('newsletter-confirmation')
+            ->assertDontSee('fetch(')->assertDontSee('Check your inbox')->assertDontSee(self::EMAIL)->getContent();
+        $registration->forceFill(['confirmation_requested' => true])->save();
+        $this->getJson($this->statusUrl($id))->assertNotFound();
+        $this->assertSame($public, $this->get($this->receiptUrl($id))->getContent());
+        $this->submit(false);
+        $this->assertSame($public, $this->get(route('registrations.thank-you'))->getContent());
+        $this->assertNull(session('newsletter_receipts'));
+        $neither = Registration::latest('id')->firstOrFail();
+        $payload = $neither->response->hero_payload;
+        $neither->response->hero_payload = ['first_name' => '<Example>'] + $payload;
+        $plain = RegistrationConfirmation::render($neither);
+        $this->assertStringContainsString('Hello &lt;Example&gt;!', $plain);
+        $this->assertStringContainsString('Tabletop Gaymers Hero program', $plain);
+        $this->assertStringNotContainsString('Newsletter', $plain);
+        $this->assertStringNotContainsString('Giveaway', $plain);
+
+        $hero = [
+            'hero_status' => 'registration_required', 'xp_status' => 'already_recorded',
+            'next_step_url' => 'https://tg-hero.test/onboarding/'.Str::uuid(),
+            'next_step_expires_at' => now()->addHour()->toISOString(),
+        ];
+        $private = RegistrationConfirmation::render($registration, 'pending', $hero, true);
+        $this->assertStringContainsString('original Mailchimp confirmation', $private);
+        $this->assertStringContainsString('Complete your Hero registration', $private);
+        $this->assertStringContainsString('We already recorded', $private);
+        $this->assertStringNotContainsString('Giveaway', $private);
+        $fallback = RegistrationConfirmation::render($registration, 'retrying', $hero);
+        $this->assertStringContainsString('We’ll try again', $fallback);
+        $this->assertStringContainsString('Tabletop Gaymers Hero program', $fallback);
+        $this->assertStringNotContainsString('/onboarding/', $fallback);
+        $this->assertStringNotContainsString('XP', $fallback);
+        $unsafe = ['next_step_url' => 'https://other.test/onboarding/'.Str::uuid()] + $hero;
+        $this->assertStringNotContainsString('other.test', RegistrationConfirmation::render($registration, 'held', $unsafe, true));
+        $this->travel(1)->hour();
+        $this->assertStringNotContainsString('/onboarding/', RegistrationConfirmation::render($registration, 'held', $hero, true));
+        $this->assertDatabaseCount('jobs', 1);
+        Http::assertSentCount(2);
     }
 
     public function test_unchecked_or_disabled_leaves_registration_and_giveaway_intact_without_mailchimp_work(): void
@@ -632,7 +680,8 @@ class NewsletterSyncTest extends TestCase
             'cf-turnstile-response' => 'synthetic', 'newsletter' => $newsletter ? '1' : '0',
             'giveaway_answer' => $event ? '1' : null, 'selected_event_id' => $event ? (string) $event->id : null,
         ])->assertStatus(303);
-        $response->assertRedirect($newsletter && config('services.mailchimp.enabled') ? $this->receiptUrl($receipt) : route('registrations.thank-you'));
+        $response->assertRedirect($newsletter && config('services.mailchimp.enabled') && ! config('services.hero.capture_enabled')
+            ? $this->receiptUrl($receipt) : route('registrations.thank-you'));
 
         return $receipt;
     }

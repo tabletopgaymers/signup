@@ -7,6 +7,7 @@ use App\Models\Event;
 use App\Models\Registration;
 use App\Models\User;
 use App\Support\EventWindow;
+use App\Support\RegistrationConfirmation;
 use Carbon\CarbonImmutable;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Support\Facades\Http;
@@ -196,6 +197,16 @@ class EventGiveawayTest extends TestCase
             'event_id' => 0, 'event_name' => 'Ribbon registration', 'accepted_at' => '2026-12-14T16:00:00.123456Z',
             'dry_run' => false,
         ], $response->hero_payload);
+        $invitation = [
+            'hero_status' => 'invitation_ready', 'xp_status' => 'recorded',
+            'next_step_url' => 'https://tg-hero.test/invitations/'.Str::uuid(),
+            'next_step_expires_at' => now()->addDay()->toISOString(),
+        ];
+        $private = RegistrationConfirmation::render(Registration::sole(), 'subscribed', $invitation, true);
+        $this->assertStringContainsString('"Sample Con" Giveaway', $private);
+        $this->assertStringContainsString('We recorded your ribbon bonus credit.', $private);
+        $this->assertStringContainsString($invitation['next_step_url'], $private);
+        $this->assertStringNotContainsString('Newsletter', $private);
         $this->assertDatabaseEmpty('jobs');
         Http::assertSentCount(1);
     }
@@ -231,6 +242,12 @@ class EventGiveawayTest extends TestCase
         $this->assertNotSame($credit->hero_request_id, $sole->hero_request_id);
         $second->update(['name' => 'Renamed']);
         $this->assertSame('Second', $credit->refresh()->hero_payload['event_name']);
+        $private = RegistrationConfirmation::render(Registration::findOrFail($credit->registration_id), hero: [
+            'hero_status' => 'registration_complete', 'xp_status' => 'recorded',
+            'next_step_url' => null, 'next_step_expires_at' => null,
+        ]);
+        $this->assertStringContainsString('We recorded your ribbon bonus credit for Second.', $private);
+        $this->assertStringNotContainsString('Giveaway', $private);
         $this->assertDatabaseCount('giveaway_entries', 1);
         $this->assertDatabaseEmpty('jobs');
     }
