@@ -1,7 +1,9 @@
 <?php
 
+use App\Actions\RegistrationLifecycle;
 use App\Jobs\SyncNewsletterContact;
 use App\Models\NewsletterSync;
+use App\Models\RegistrationResponse;
 use App\Services\HeroClient;
 use App\Services\MailchimpAudience;
 use Illuminate\Support\Facades\Artisan;
@@ -61,6 +63,17 @@ Artisan::command('newsletter:recover {--retry= : ID of a held newsletter sync to
 
     return 0;
 })->purpose('Recover queued newsletter work and optionally retry a held item after review');
+
+Artisan::command('responses:recover', function (RegistrationLifecycle $lifecycle): void {
+    if (! app()->environment('local', 'testing')) {
+        return;
+    }
+    RegistrationResponse::where('origin', app()->environment())->where('transport', 'smtp')
+        ->where('hero_target', RegistrationResponse::LOCAL_HERO)->whereNull('settled_at')
+        ->select('id')->lazyById()->each(fn ($row) => $lifecycle->recover($row->id));
+})->purpose('Recover missing registration jobs and retire private delivery data');
+
+Schedule::command('responses:recover')->everyMinute()->withoutOverlapping(5);
 
 Schedule::command('newsletter:recover')->everyMinute()->withoutOverlapping(2);
 

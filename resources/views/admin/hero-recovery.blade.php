@@ -30,4 +30,44 @@
         @endforelse
     </x-tg-ui::app.panel-stack>
     {{ $holds->links() }}
+
+    <h2>Registration email recovery</h2>
+    @if ($errors->any())
+        <p role="alert">{{ $errors->first() }}</p>
+    @endif
+    <x-tg-ui::app.panel-stack>
+        @forelse ($messages as $message)
+            @php($attempt = $message->attempts->sortByDesc('id')->first())
+            <x-tg-ui::app.panel :heading="'Registration #'.$message->response->registration_id">
+                <p>{{ $message->kind === 'receipt' ? 'Confirmation' : 'Hero follow-up' }} · {{ $message->state }}</p>
+                @if (! $attempt && $message->kind === 'follow_up' && $message->state === 'held' && $message->link_held && \App\Services\RegistrationMail::enabled())
+                    <form method="post" action="{{ route('admin.hero-recovery.cancel-unsent', $message) }}">
+                        @csrf
+                        <p><label><input type="checkbox" name="confirmed" required> I reviewed the withheld link. No send was attempted.</label></p>
+                        <x-tg-ui::app.action type="submit">Cancel unsent follow-up</x-tg-ui::app.action>
+                    </form>
+                @elseif ($attempt && ! $attempt->resolved_at && \App\Services\RegistrationMail::enabled())
+                    <p>Message-ID <code>{{ $attempt->correlation_id }}@tabletopgaymers.org</code></p>
+                    <form method="post" action="{{ route('admin.hero-recovery.resolve', $attempt) }}">
+                        @csrf
+                        <p><label>Verified Message-ID <input name="correlation" required autocomplete="off"></label></p>
+                        <p><label><input type="checkbox" name="confirmed" required> I checked the transport record for this exact attempt.</label></p>
+                        @if ($message->state === 'uncertain')
+                            <p><label><input type="radio" name="decision" value="accepted" required> Confirm accepted</label></p>
+                            @unless ($message->attempts->contains('resolution', 'retry'))
+                                <p><label><input type="radio" name="decision" value="retry" required> Confirmed undelivered, retry once</label></p>
+                            @endunless
+                        @endif
+                        <p><label><input type="radio" name="decision" value="cancel" required> Confirmed undelivered, cancel</label></p>
+                        <x-tg-ui::app.action type="submit">Record decision</x-tg-ui::app.action>
+                    </form>
+                @else
+                    <p>Delivery held for review.</p>
+                @endif
+            </x-tg-ui::app.panel>
+        @empty
+            <p>No registration emails need reconciliation.</p>
+        @endforelse
+    </x-tg-ui::app.panel-stack>
+    {{ $messages->links() }}
 </x-staff-layout>

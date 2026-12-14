@@ -8,6 +8,8 @@ use App\Models\GiveawayEntry;
 use App\Models\GiveawayWinner;
 use App\Models\NewsletterSync;
 use App\Models\Registration;
+use App\Models\RegistrationMessage;
+use App\Models\RegistrationMessageAttempt;
 use App\Models\RegistrationResponse;
 use App\Models\RetentionAudit;
 use App\Models\User;
@@ -71,7 +73,7 @@ class PruneRecords
                 $selection['event']->final_draw_id = null;
                 $selection['event']->save();
             }
-            foreach (['Attempts', 'Notifications', 'Winners', 'Draws', 'Entries', 'Responses', 'Registrations'] as $group) {
+            foreach (['Attempts', 'Notifications', 'Winners', 'Draws', 'Entries', 'Message attempts', 'Messages', 'Responses', 'Registrations'] as $group) {
                 foreach ($rows[$group] as $record) {
                     $record->delete();
                 }
@@ -111,6 +113,8 @@ class PruneRecords
         }
 
         $responses = $this->rows(RegistrationResponse::whereIn('registration_id', $ids));
+        $messages = $this->rows(RegistrationMessage::whereIn('response_id', $responses->modelKeys()));
+        $messageAttempts = $this->rows(RegistrationMessageAttempt::whereIn('message_id', $messages->modelKeys()));
         $entries = $this->rows(GiveawayEntry::where(fn ($query) => $query->whereIn('registration_id', $ids)
             ->when($event, fn ($query) => $query->orWhere('event_id', $eventId))));
         $draws = $event === null ? new Collection : $this->rows($event->giveawayDraws()->getQuery());
@@ -124,7 +128,13 @@ class PruneRecords
             ->where('newsletter', true)->whereNotIn('id', $ids));
 
         $blockers = [];
-        if ($responses->contains(fn ($response) => $response->settled_at === null)) {
+        if ($responses->contains(fn ($response) => $response->settled_at === null || $response->hero_claim_until !== null
+                || in_array($response->hero_state, ['pending', 'waiting', 'held'], true)
+                || in_array($response->newsletter_outcome, ['waiting', 'retrying'], true))
+            || $messages->contains(fn ($message) => $message->claim_until !== null
+                || ! in_array($message->state, ['accepted', 'cancelled'], true))
+            || $messageAttempts->contains(fn ($attempt) => $attempt->outcome === 'sending'
+                || ($attempt->outcome === 'uncertain' && $attempt->resolved_at === null))) {
             $blockers[] = 'Registration response work is unresolved. Reconcile it before removing the records.';
         }
         if ($event !== null && ($entries->contains(fn ($entry) => $entry->event_id !== $eventId)
@@ -156,6 +166,7 @@ class PruneRecords
         [$syncChanges, $newsletterPlan] = $this->newsletterChanges($syncs, $retained, $registrations, $blockers);
         $rows = [
             'Registrations' => $registrations, 'Responses' => $responses, 'Entries' => $entries, 'Draws' => $draws, 'Winners' => $winners,
+            'Messages' => $messages, 'Message attempts' => $messageAttempts,
             'Notifications' => $notifications, 'Attempts' => $attempts, 'Newsletter work' => $syncs,
         ];
         // The independent retirement marker can change between confirmation transactions without changing the reviewed data.
@@ -172,7 +183,7 @@ class PruneRecords
         foreach ($syncs as $sync) {
             $replacement = null;
             $clearHandled = $selected->has($sync->handled_registration_id);
-            $blocked = $sync->claim_token !== null || $sync->claim_until !== null || $sync->queue_token !== null;
+            $blocked = $sync->write_uncertain || $sync->claim_token !== null || $sync->claim_until !== null || $sync->queue_token !== null;
             if ($blocked) {
                 $blockers[] = 'Newsletter work is claimed or queued. Resolve it before removing the records.';
             } elseif ($latest = $selected->get($sync->latest_registration_id)) {

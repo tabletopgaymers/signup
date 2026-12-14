@@ -3,6 +3,7 @@
 namespace App\Models;
 
 use Illuminate\Database\Eloquent\Model;
+use Illuminate\Database\Eloquent\Relations\BelongsTo;
 use Illuminate\Database\Eloquent\Relations\HasMany;
 
 class RegistrationMessage extends Model
@@ -23,6 +24,11 @@ class RegistrationMessage extends Model
             'check_after' => 'immutable_datetime',
             'accepted_at' => 'immutable_datetime',
         ];
+    }
+
+    public function response(): BelongsTo
+    {
+        return $this->belongsTo(RegistrationResponse::class, 'response_id');
     }
 
     public function attempts(): HasMany

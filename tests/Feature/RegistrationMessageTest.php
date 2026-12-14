@@ -2,19 +2,24 @@
 
 namespace Tests\Feature;
 
+use App\Actions\PruneRecords;
 use App\Actions\SubmitRegistration;
+use App\Jobs\ResolveHeroRegistration;
 use App\Jobs\SendRegistrationMessage;
 use App\Models\RegistrationMessage;
 use App\Models\RegistrationMessageAttempt;
 use App\Models\RegistrationResponse;
+use App\Models\User;
 use App\Services\RegistrationMail;
 use App\Support\RegistrationConfirmation;
 use Closure;
 use Illuminate\Foundation\Testing\RefreshDatabase;
 use Illuminate\Http\Client\Request;
+use Illuminate\Support\Facades\DB;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
+use Illuminate\Validation\ValidationException;
 use Symfony\Component\Mailer\Exception\UnexpectedResponseException;
 use Symfony\Component\Mime\Email;
 use Tests\TestCase;
@@ -318,5 +323,199 @@ class RegistrationMessageTest extends TestCase
         $this->assertEmpty($this->sent);
         $this->assertDatabaseEmpty('registration_message_attempts');
         Http::assertNothingSent();
+    }
+
+    public function test_recovery_replaces_missing_jobs_once_and_quarantines_expired_handoffs(): void
+    {
+        $work = $this->submit();
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->assertDatabaseCount('jobs', 2);
+        DB::table('jobs')->delete();
+        $this->app->instance('env', 'stage');
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->assertDatabaseEmpty('jobs');
+        $this->app->instance('env', 'testing');
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->assertDatabaseCount('jobs', 2);
+        $this->assertDatabaseHas('jobs', ['available_at' => now()->addMinutes(5)->timestamp]);
+        $message = RegistrationMessage::sole();
+        $message->update(['state' => 'sending', 'claim_until' => now()->addSeconds(30)]);
+        $attempt = $message->attempts()->create(['outcome' => 'sending', 'started_at' => now(), 'correlation_id' => Str::uuid()]);
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->assertSame('sending', $attempt->refresh()->outcome);
+        $this->travel(31)->seconds();
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->assertSame('uncertain', $attempt->refresh()->outcome);
+        $this->assertSame('uncertain', $message->refresh()->state);
+        $this->assertNull($work->refresh()->settled_at);
+        Http::assertNothingSent();
+        $this->assertEmpty($this->sent);
+    }
+
+    public function test_recovery_restores_immediate_successor_despite_deadline_and_respects_backoff(): void
+    {
+        $first = $this->submit();
+        $next = $this->submit();
+        DB::table('jobs')->delete();
+        ResolveHeroRegistration::dispatchSync($next->id);
+        $this->assertSame('waiting', $next->refresh()->hero_state);
+        $this->assertDatabaseHas('jobs', ['available_at' => $next->hero_deadline->timestamp]);
+        Http::fake([self::HERO => Http::sequence()
+            ->push($this->invitation(), 200, $this->headers($first))
+            ->push([], 429, ['Retry-After' => '450'])]);
+        ResolveHeroRegistration::dispatchSync($first->id);
+        $this->assertSame('pending', $next->refresh()->hero_state);
+        DB::table('jobs')->where('available_at', now()->timestamp)->delete();
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->artisan('responses:recover')->assertSuccessful();
+        $heroJobs = DB::table('jobs')->where('payload->data->commandName', ResolveHeroRegistration::class);
+        $this->assertSame(1, (clone $heroJobs)->where('available_at', now()->timestamp)->count());
+        $heroJobs->where('available_at', now()->timestamp)->delete();
+        ResolveHeroRegistration::dispatchSync($next->id);
+        $due = now()->addSeconds(450)->timestamp;
+        $this->assertSame($due, $next->refresh()->hero_due_at->timestamp);
+        DB::table('jobs')->where('available_at', $due)->delete();
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->assertDatabaseHas('jobs', ['available_at' => $due]);
+        $this->assertSame(0, $heroJobs->count());
+        Http::assertSentCount(2);
+    }
+
+    public function test_officer_can_cancel_only_a_never_attempted_withheld_follow_up(): void
+    {
+        $work = $this->submit();
+        $this->travel(5)->minutes();
+        SendRegistrationMessage::dispatchSync($work->id);
+        $work->forceFill(['hero_state' => 'complete', 'hero_result' => $this->invitation()])->save();
+        Http::fake([self::HERO.'/link-status' => Http::response(['usable' => false], 200, $this->headers($work))]);
+        SendRegistrationMessage::dispatchSync($work->id);
+        $follow = RegistrationMessage::where('kind', 'follow_up')->sole();
+        $this->assertSame('held', $follow->state);
+        $this->assertNull($work->refresh()->settled_at);
+        $post = '/admin/hero-recovery/follow-ups/'.$follow->id.'/cancel';
+        $input = ['confirmed' => 'on'];
+        $this->actingAs(User::factory()->create())->post($post, $input)->assertForbidden();
+        $officer = $this->recoveryOfficer();
+        $this->actingAs($officer)->get('/admin/hero-recovery')->assertSee('Cancel unsent follow-up');
+        $follow->update(['claim_until' => now()->addSeconds(10)]);
+        $this->post($post, $input)->assertStatus(409);
+        $follow->update(['claim_until' => null]);
+        DB::beginTransaction();
+        $follow->attempts()->create(['outcome' => 'uncertain', 'started_at' => now(), 'correlation_id' => Str::uuid()]);
+        $this->post($post, $input)->assertStatus(409);
+        $this->assertSame('held', $follow->refresh()->state);
+        DB::rollBack();
+
+        $this->post($post, $input)->assertRedirect();
+        $this->post($post, $input)->assertForbidden();
+        $this->assertSame($officer->id, $follow->refresh()->cancelled_by);
+        $this->assertNotNull($follow->cancelled_at);
+        $this->assertSame('cancelled', $follow->state);
+        $this->assertFalse($follow->attempts()->exists());
+        $this->assertNotNull($work->refresh()->settled_at);
+        $this->assertCount(1, $this->sent);
+        Http::assertSentCount(1);
+    }
+
+    private function recoveryOfficer(): User
+    {
+        $this->withoutVite();
+        config(['services.microsoft.tenant' => $tenant = (string) Str::uuid()]);
+
+        return User::factory()->create(['microsoft_tenant_id' => $tenant, 'microsoft_object_id' => (string) Str::uuid()]);
+    }
+
+    private function uncertainFallback(): array
+    {
+        $work = $this->submit();
+        $this->travel(5)->minutes();
+        $this->onSend = fn () => throw new \RuntimeException('Lost acknowledgement');
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->onSend = null;
+        $attempt = RegistrationMessageAttempt::sole();
+        $hero = $this->invitation();
+        $work->forceFill(['hero_state' => 'complete', 'hero_result' => $hero])->save();
+        $officer = $this->recoveryOfficer();
+        $post = '/admin/hero-recovery/messages/'.$attempt->id;
+        $decision = ['confirmed' => 'on', 'decision' => 'retry', 'correlation' => $attempt->correlation_id.'@tabletopgaymers.org'];
+
+        return [$work, $attempt, $hero, $officer, $post, $decision];
+    }
+
+    public function test_uncertain_fallback_needs_verified_acceptance_before_one_late_follow_up(): void
+    {
+        [$work, $attempt, , $officer, $post, $decision] = $this->uncertainFallback();
+        $decision['decision'] = 'accepted';
+        $host = config('mail.mailers.smtp.host');
+        config(['mail.mailers.smtp.host' => 'other.test']);
+        $this->actingAs($officer)->post($post, $decision)->assertForbidden();
+        $this->assertNull($attempt->refresh()->resolution);
+        config(['mail.mailers.smtp.host' => $host]);
+        $this->post($post, $decision)->assertRedirect();
+        $this->assertNull($work->refresh()->settled_at);
+        Http::fake([self::HERO.'/link-status' => Http::response(['usable' => true], 200, $this->headers($work))]);
+        SendRegistrationMessage::dispatchSync($work->id);
+        SendRegistrationMessage::dispatchSync($work->id);
+        Http::assertSentCount(1);
+        $this->assertCount(2, $this->sent);
+        $this->assertSame(RegistrationConfirmation::FOLLOW_UP_SUBJECT, $this->sent[1]->getSubject());
+        $this->assertNotNull($work->refresh()->settled_at);
+        $this->assertArrayNotHasKey('next_step_url', $work->hero_result);
+    }
+
+    public function test_expiry_removes_link_while_uncertain_and_cancellation_retires_snapshot(): void
+    {
+        [$work, , , $officer, $post, $decision] = $this->uncertainFallback();
+        $this->travel(3)->days();
+        $this->artisan('responses:recover')->assertSuccessful();
+        $this->assertArrayNotHasKey('next_step_url', $work->refresh()->hero_result);
+        $this->assertNull($work->settled_at);
+        $this->actingAs($officer)->post($post, ['decision' => 'cancel'] + $decision)->assertRedirect();
+        $this->assertNotNull($work->refresh()->settled_at);
+        $this->assertSame([], $work->hero_payload);
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->assertCount(1, $this->sent);
+        Http::assertNothingSent();
+    }
+
+    public function test_reconciled_retry_uses_latest_status_once_then_settles_and_prunes_in_order(): void
+    {
+        [$work, $attempt, $hero, $officer, $post, $decision] = $this->uncertainFallback();
+        $this->actingAs(User::factory()->create())->post($post, $decision)->assertForbidden();
+        $this->actingAs($officer)->get('/admin/hero-recovery')->assertOk()->assertSee($decision['correlation'])
+            ->assertDontSee($work->hero_request_id)->assertDontSee($hero['next_step_url']);
+        $this->post($post, ['correlation' => 'wrong'] + $decision)->assertStatus(409);
+        $this->post($post, $decision)->assertRedirect();
+        $this->post($post, $decision)->assertStatus(409);
+        $this->assertSame($officer->id, $attempt->refresh()->resolved_by);
+        $this->assertSame('uncertain', $attempt->outcome);
+        $this->assertSame('retry', $attempt->resolution);
+        Http::fake([self::HERO.'/link-status' => Http::response(['usable' => true], 200, $this->headers($work))]);
+        SendRegistrationMessage::dispatchSync($work->id);
+        SendRegistrationMessage::dispatchSync($work->id);
+        $this->assertCount(2, $this->sent);
+        $this->assertStringContainsString($hero['next_step_url'], $this->sent[1]->getHtmlBody());
+        $this->assertNotNull($work->refresh()->settled_at);
+        $this->assertArrayNotHasKey('next_step_url', $work->hero_result);
+        $this->assertSame([], $work->hero_payload);
+        Http::assertSentCount(1);
+
+        $ids = [$work->registration_id];
+        config(['retention.prune.'.$officer->id => ['registrations' => [$ids[0], $ids[0]]]]);
+        $prune = app(PruneRecords::class);
+        $review = $prune->review($officer, $ids, null);
+        $this->assertCount(2, $review['rows']['Message attempts']);
+        $attempt->forceFill(['resolved_at' => now()->addSecond()])->save();
+        try {
+            $prune->confirm($officer, $ids, null, $review['digest']);
+            $this->fail('Stale resolution accepted');
+        } catch (ValidationException) {
+            $this->assertModelExists($work);
+        }
+        $prune->confirm($officer, $ids, null, $prune->review($officer, $ids, null)['digest']);
+        foreach (['registration_message_attempts', 'registration_messages', 'registration_responses', 'registrations'] as $table) {
+            $this->assertDatabaseEmpty($table);
+        }
     }
 }

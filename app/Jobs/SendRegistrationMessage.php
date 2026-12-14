@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Actions\RegistrationLifecycle;
 use App\Models\Registration;
 use App\Models\RegistrationMessage;
 use App\Models\RegistrationMessageAttempt;
@@ -88,7 +89,7 @@ class SendRegistrationMessage implements ShouldQueue
         }
         $registration = Registration::findOrFail($work->registration_id);
         $recipient = $registration->email;
-        if (! RegistrationMail::permits($work, $recipient) || $work->hero_payload['email_address'] !== $recipient) {
+        if (! RegistrationMail::permits($work, $recipient) || ($work->hero_payload['email_address'] ?? null) !== $recipient) {
             return null;
         }
         $now = CarbonImmutable::now('UTC');
@@ -98,6 +99,7 @@ class SendRegistrationMessage implements ShouldQueue
         $followUp = $message->state === 'accepted';
         if ($followUp) {
             if (! $message->fallback || ! $personal || $message->link_held) {
+                RegistrationLifecycle::settle($work);
                 return null;
             }
             // Carry status throttling across the fallback boundary. No second confirmation.
@@ -170,6 +172,7 @@ class SendRegistrationMessage implements ShouldQueue
                     $message->state = 'held';
                 }
                 $message->save();
+                RegistrationLifecycle::settle($work);
 
                 return null;
             }
@@ -210,7 +213,8 @@ class SendRegistrationMessage implements ShouldQueue
                 self::wake($work->id);
             }
         } elseif ($outcome === 'temporary') {
-            $delay = [1 => 15, 2 => 30, 3 => 60][$message->attempts()->count()] ?? null;
+            $delay = $message->attempts()->where('resolution', 'retry')->exists()
+                ? null : ([1 => 15, 2 => 30, 3 => 60][$message->attempts()->count()] ?? null);
             $message->state = $delay ? 'waiting' : 'held';
             if ($delay) {
                 $message->due_at = $now->addSeconds($delay);
@@ -218,5 +222,6 @@ class SendRegistrationMessage implements ShouldQueue
             }
         }
         $message->save();
+        RegistrationLifecycle::settle($work);
     }
 }

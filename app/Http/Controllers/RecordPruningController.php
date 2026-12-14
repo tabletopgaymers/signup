@@ -40,7 +40,7 @@ class RecordPruningController extends Controller
                 foreach ($rows as $row) {
                     $details = $row instanceof RegistrationResponse
                         ? $row->only(['registration_id', 'settled_at'])
-                        : Arr::except($row->getAttributes(), ['id', 'email_key', 'fingerprint', 'queue_token', 'claim_token', 'submission_attempt_id']);
+                        : Arr::except($row->getAttributes(), ['id', 'email_key', 'fingerprint', 'queue_token', 'claim_token', 'submission_attempt_id', 'correlation_id']);
                     fputcsv($file, [$group, $row->id, Csv::spreadsheetText(json_encode($details, JSON_THROW_ON_ERROR))], escape: '', eol: "\r\n");
                 }
             }
