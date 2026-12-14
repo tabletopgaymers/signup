@@ -41,6 +41,7 @@ class RegistrationTest extends TestCase
             ->assertSee('turnstile/v0/api.js')
             ->assertSee('class="cf-turnstile"', escape: false)
             ->assertSee('data-action="register"', escape: false)
+            ->assertSee('data-size="flexible"', escape: false)
             ->assertSee('data-appearance="interaction-only"', escape: false)
             ->assertViewHas('newsletter', true);
 

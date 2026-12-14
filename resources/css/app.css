@@ -25,6 +25,18 @@ body {
     border-radius: 1rem;
 }
 
+/* Size from the space left after the scrollbar. Reserve 300px for Turnstile
+   and 2px for the card borders before sharing spare space between gutters. */
+@media (max-width: 400px) {
+    body:has(.registration-form .cf-turnstile) {
+        padding-inline: clamp(0px, (100% - 302px) / 4, 4vw);
+    }
+
+    .page:has(.registration-form .cf-turnstile) {
+        padding-inline: clamp(0px, (100% - 302px) / 2, 20px);
+    }
+}
+
 h1 {
     margin: 0 0 .5rem;
     color: var(--tg-purple);
