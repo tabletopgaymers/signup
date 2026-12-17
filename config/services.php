@@ -17,7 +17,7 @@ return [
     'microsoft' => [
         'test_mode' => env('TEST_MODE_MICROSOFT', false),
         'client_id' => env('MICROSOFT_CLIENT_ID'),
-        'client_secret' => env('MICROSOFT_CLIENT_SECRET_VALUE'),
+        'client_secret' => env('MICROSOFT_CLIENT_SECRET'),
         'redirect' => env('MICROSOFT_REDIRECT_URI'),
         'post_logout_redirect' => env('MICROSOFT_POST_LOGOUT_REDIRECT_URI'),
         'tenant' => env('MICROSOFT_TENANT_ID'),
@@ -35,9 +35,9 @@ return [
         'enabled' => env('REGISTRATION_MAIL_ENABLED', false),
         'transport' => env('REGISTRATION_MAIL_TRANSPORT', 'disabled'),
         'graph' => [
-            'tenant_id' => env('REGISTRATION_GRAPH_TENANT_ID'),
-            'client_id' => env('REGISTRATION_GRAPH_CLIENT_ID'),
-            'client_secret' => env('REGISTRATION_GRAPH_CLIENT_SECRET'),
+            'tenant_id' => env('MICROSOFT_GRAPH_TENANT_ID'),
+            'client_id' => env('MICROSOFT_GRAPH_CLIENT_ID'),
+            'client_secret' => env('MICROSOFT_GRAPH_CLIENT_SECRET'),
         ],
     ],
 
