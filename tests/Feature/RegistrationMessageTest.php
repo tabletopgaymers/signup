@@ -40,6 +40,7 @@ class RegistrationMessageTest extends TestCase
         $this->travelTo(now('UTC')->startOfSecond());
         Http::preventStrayRequests();
         config([
+            'app.url' => 'https://tg-signup.test',
             'services.hero' => ['enabled' => true, 'base_url' => RegistrationResponse::LOCAL_HERO,
                 'api_key' => 'synthetic', 'capture_enabled' => false, 'work_enabled' => true],
             'services.turnstile.test_mode' => true, 'services.mailchimp.enabled' => false,
@@ -96,6 +97,7 @@ class RegistrationMessageTest extends TestCase
         $this->app->instance('env', 'production');
         config([
             'services.hero.base_url' => 'https://hero.tabletopgaymers.org',
+            'app.url' => 'https://signup.tabletopgaymers.org',
             'services.registration_mail.transport' => 'graph',
             'services.registration_mail.graph' => [
                 'tenant_id' => (string) Str::uuid(), 'client_id' => (string) Str::uuid(), 'client_secret' => 'fake',
@@ -244,6 +246,11 @@ class RegistrationMessageTest extends TestCase
         ResolveHeroRegistration::dispatchSync($work->id);
         SendRegistrationMessage::dispatchSync($work->id);
         $this->app->instance('env', 'production');
+        config(['app.url' => 'https://stage.tabletopgaymers.org']);
+        $this->assertTrue(RegistrationMail::enrolled());
+        SendRegistrationMessage::dispatchSync($work->id);
+        ResolveHeroRegistration::dispatchSync($work->id);
+        config(['app.url' => 'https://signup.tabletopgaymers.org']);
         config(['services.hero.base_url' => RegistrationResponse::LOCAL_HERO]);
         SendRegistrationMessage::dispatchSync($work->id);
         ResolveHeroRegistration::dispatchSync($work->id);

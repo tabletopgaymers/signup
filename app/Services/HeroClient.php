@@ -7,6 +7,7 @@ use App\Support\HeroLink;
 use Illuminate\Contracts\Encryption\DecryptException;
 use Illuminate\Http\Client\ConnectionException;
 use Illuminate\Http\Client\Response;
+use Illuminate\Http\Client\StrayRequestException;
 use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Str;
 
@@ -82,7 +83,13 @@ final class HeroClient
     {
         $origin = RegistrationResponse::heroTarget();
         $transport = RegistrationResponse::mailTransport();
-        if ($origin === null || config('services.hero.base_url') !== $origin
+        // Workers have no browser host. Check the configured Signup origin on both Hero and mail handoffs.
+        $signup = match (app()->environment()) {
+            'local', 'testing' => 'https://tg-signup.test',
+            'production' => 'https://signup.tabletopgaymers.org',
+            default => null,
+        };
+        if ($origin === null || config('app.url') !== $signup || config('services.hero.base_url') !== $origin
             || config('services.registration_mail.transport') !== $transport
             || (app()->environment('production') && ! RegistrationMail::enabled())) {
             return false;
@@ -116,9 +123,15 @@ final class HeroClient
         try {
             $http = Http::withToken(config('services.hero.api_key'))->withHeaders(['TG-Request-Id' => $id])
                 ->acceptJson()->withoutRedirecting()->connectTimeout(2)->timeout(5);
+            if (app()->environment('testing')) {
+                // Even a global stray-request exception must not let a test reach Herd.
+                $http->preventStrayRequests()->allowStrayRequests([]);
+            }
             $response = $payload === null
                 ? $http->withBody('{}')->post($url.'/link-status')
                 : $http->post($url, $payload);
+        } catch (StrayRequestException) {
+            return new HeroResult(HeroError::Blocked);
         } catch (ConnectionException) {
             return new HeroResult(HeroError::Connection);
         }

@@ -34,6 +34,7 @@ class HeroClientTest extends TestCase
         parent::setUp();
         Http::preventStrayRequests();
         config([
+            'app.url' => 'https://tg-signup.test',
             'services.hero.enabled' => true, 'services.hero.api_key' => 'synthetic',
             'services.hero.base_url' => RegistrationResponse::LOCAL_HERO, 'services.registration_mail.transport' => 'smtp',
         ]);
@@ -76,6 +77,16 @@ class HeroClientTest extends TestCase
         $this->assertSame(['usable' => false], $this->client->linkStatus($this->work)->data());
         $this->assertCount(3, array_unique($ids));
         $this->assertSame(array_fill(0, 3, $this->work->hero_request_id), array_slice($ids, 2));
+    }
+
+    public function test_wrong_signup_origin_blocks_all_hero_paths_and_testing_requires_a_fake(): void
+    {
+        config(['app.url' => 'https://signup.tabletopgaymers.org']);
+        $this->assertSame(HeroError::Blocked, $this->client->register($this->work)->error);
+        $this->assertSame(HeroError::Blocked, $this->client->linkStatus($this->work)->error);
+        $this->assertSame(HeroError::Blocked, $this->client->dryRun(self::PAYLOAD)->error);
+        config(['app.url' => 'https://tg-signup.test']);
+        $this->assertSame(HeroError::Blocked, $this->client->register($this->work)->error);
     }
 
     public function test_mismatched_targets_and_bad_inputs_never_reach_http(): void

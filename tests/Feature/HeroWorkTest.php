@@ -28,6 +28,7 @@ class HeroWorkTest extends TestCase
         $this->travelTo(now('UTC')->startOfSecond());
         Http::preventStrayRequests();
         config([
+            'app.url' => 'https://tg-signup.test',
             'services.turnstile.test_mode' => true,
             'services.hero' => [
                 'enabled' => true, 'base_url' => RegistrationResponse::LOCAL_HERO, 'api_key' => 'synthetic',
