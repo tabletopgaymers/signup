@@ -4,7 +4,7 @@
         "Read more about it at https://getcomposer.org/doc/01-basic-usage.md#installing-dependencies",
         "This file is @generated automatically"
     ],
-    "content-hash": "21b96a4e7bec7575d4b3b2b7bff3aa9b",
+    "content-hash": "fafc34bcfc38b25ad805ea839391b23d",
     "packages": [
         {
             "name": "brick/math",
@@ -3805,21 +3805,21 @@
         },
         {
             "name": "socialiteproviders/microsoft",
-            "version": "4.10.0",
+            "version": "5.0.0",
             "source": {
                 "type": "git",
                 "url": "https://github.com/SocialiteProviders/Microsoft.git",
-                "reference": "e86ad86734df16a54d869b21103b9e2ec3842000"
+                "reference": "5079be92eec88ba9455e8d9390b18c35640fa4b6"
             },
             "dist": {
                 "type": "zip",
-                "url": "https://api.github.com/repos/SocialiteProviders/Microsoft/zipball/e86ad86734df16a54d869b21103b9e2ec3842000",
-                "reference": "e86ad86734df16a54d869b21103b9e2ec3842000",
+                "url": "https://api.github.com/repos/SocialiteProviders/Microsoft/zipball/5079be92eec88ba9455e8d9390b18c35640fa4b6",
+                "reference": "5079be92eec88ba9455e8d9390b18c35640fa4b6",
                 "shasum": ""
             },
             "require": {
                 "firebase/php-jwt": "^7.0",
-                "php": "^8.0",
+                "php": "^8.1",
                 "socialiteproviders/manager": "^4.4"
             },
             "type": "library",
@@ -3851,8 +3851,8 @@
                 "issues": "https://github.com/socialiteproviders/providers/issues",
                 "source": "https://github.com/socialiteproviders/providers"
             },
-            "time": "2026-07-21T22:20:53+00:00",
-            "published-time": "2026-07-21T22:23:00+00:00"
+            "time": "2026-12-19T10:06:32+00:00",
+            "published-time": "2026-12-19T10:18:58+00:00"
         },
         {
             "name": "symfony/clock",

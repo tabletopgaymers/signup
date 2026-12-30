@@ -13,7 +13,7 @@
         "laravel/framework": "^13.17",
         "laravel/socialite": "~5.29",
         "laravel/tinker": "^3.0",
-        "socialiteproviders/microsoft": "~4.10.0",
+        "socialiteproviders/microsoft": "~5.0.0",
         "symfony/html-sanitizer": "~8.0",
         "tabletopgaymers/tg-ui": "0.1.0"
     },

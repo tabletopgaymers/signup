@@ -40,7 +40,7 @@ class MicrosoftStaffSignInTest extends TestCase
             'client_id' => self::CLIENT,
             'client_secret' => 'synthetic-fixture',
             'redirect' => 'http://localhost/auth/microsoft/callback',
-            'post_logout_redirect' => 'http://localhost/signed-out',
+            'post_logout_redirect' => route('signed-out'),
             'bootstrap_tenant_id' => self::TENANT,
             'bootstrap_object_id' => self::OBJECT,
         ]]);
@@ -159,6 +159,30 @@ class MicrosoftStaffSignInTest extends TestCase
         $this->assertCount(3, $this->requests);
     }
 
+    #[DataProvider('keyRotation')]
+    public function test_unknown_key_refreshes_once_and_requires_a_match(string $refreshedKid): void
+    {
+        $authorization = $this->startSignIn();
+        $this->mockMicrosoft($authorization['nonce'], keyIds: ['old-key', $refreshedKid]);
+        $response = $this->get(route('microsoft.callback', ['code' => 'test-code', 'state' => $authorization['state']]));
+
+        $this->assertCount(4, $this->requests);
+        $this->assertSame('no-cache', $this->requests[3]['request']->getHeaderLine('Cache-Control'));
+        if ($refreshedKid === 'test-key') {
+            $response->assertRedirectToRoute('admin.home');
+            $this->assertAuthenticated();
+        } else {
+            $response->assertRedirectToRoute('login')->assertSessionHasErrors('microsoft');
+            $this->assertGuest();
+            $this->assertDatabaseCount('users', 0);
+        }
+    }
+
+    public static function keyRotation(): array
+    {
+        return ['rotated' => ['test-key'], 'still unknown' => ['old-key']];
+    }
+
     #[DataProvider('invalidClaims')]
     public function test_invalid_signed_claims_and_signatures_do_not_create_an_officer(array $changes, bool $validSignature = true): void
     {
@@ -195,7 +219,7 @@ class MicrosoftStaffSignInTest extends TestCase
         return $parameters;
     }
 
-    private function mockMicrosoft(string $nonce, array $changes = [], bool $validSignature = true): void
+    private function mockMicrosoft(string $nonce, array $changes = [], bool $validSignature = true, array $keyIds = ['test-key']): void
     {
         $key = self::$signingKey ??= RSA::createKey();
         $signer = $validSignature ? $key : RSA::createKey();
@@ -212,8 +236,10 @@ class MicrosoftStaffSignInTest extends TestCase
         $mock = new MockHandler([
             new Response(body: json_encode(['id_token' => $jwt])),
             new Response(body: json_encode(['issuer' => $issuer, 'jwks_uri' => $issuer.'/keys'])),
-            new Response(body: $key->getPublicKey()->toString('JWK', ['alg' => 'RS256', 'kid' => 'test-key'])),
         ]);
+        foreach ($keyIds as $kid) {
+            $mock->append(new Response(body: $key->getPublicKey()->toString('JWK', ['alg' => 'RS256', 'kid' => $kid])));
+        }
         $stack = HandlerStack::create($mock);
         $stack->push(Middleware::history($this->requests));
         $this->app->bind(Client::class, fn () => new Client(['handler' => $stack]));
