@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Middleware\ProtectRegistrationFailure;
 use App\Models\Registration;
 use App\Models\RegistrationResponse;
 use App\Services\HeroClient;
@@ -19,6 +20,11 @@ use LogicException;
 class ResolveHeroRegistration implements ShouldQueue
 {
     use Queueable;
+
+    public function middleware(): array
+    {
+        return [new ProtectRegistrationFailure];
+    }
 
     public int $timeout = 15;
 

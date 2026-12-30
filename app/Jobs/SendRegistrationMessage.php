@@ -3,6 +3,7 @@
 namespace App\Jobs;
 
 use App\Actions\RegistrationLifecycle;
+use App\Jobs\Middleware\ProtectRegistrationFailure;
 use App\Models\Registration;
 use App\Models\RegistrationMessage;
 use App\Models\RegistrationMessageAttempt;
@@ -25,6 +26,11 @@ use LogicException;
 class SendRegistrationMessage implements ShouldQueue
 {
     use Queueable;
+
+    public function middleware(): array
+    {
+        return [new ProtectRegistrationFailure];
+    }
 
     public int $timeout = 30;
 

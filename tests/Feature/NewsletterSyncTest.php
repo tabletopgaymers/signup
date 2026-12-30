@@ -19,6 +19,7 @@ use Illuminate\Support\Facades\Http;
 use Illuminate\Support\Facades\Queue;
 use Illuminate\Support\Str;
 use PHPUnit\Framework\Attributes\DataProvider;
+use RuntimeException;
 use Tests\TestCase;
 
 class NewsletterSyncTest extends TestCase
@@ -770,6 +771,30 @@ class NewsletterSyncTest extends TestCase
         return app(SubmitRegistration::class)->handle((string) Str::uuid(), [
             'first_name' => $name, 'last_name' => 'Fixture', 'email' => $email, 'newsletter' => $consent,
         ]);
+    }
+
+    public function test_waiting_response_query_failure_keeps_email_out_of_worker_errors(): void
+    {
+        $this->travelTo(now()->startOfSecond());
+        $participant = $this->participant('Private');
+        $job = Queue::connection('database')->pop();
+        DB::connection()->beforeExecuting(function ($sql, $bindings) {
+            if (str_contains($sql, 'registration_responses') && in_array(self::EMAIL, $bindings, true)) {
+                throw new QueryException('sqlite', $sql, $bindings, new RuntimeException('Synthetic query failure'));
+            }
+        });
+
+        try {
+            $job->fire();
+            $this->fail('The claim query should have failed.');
+        } catch (RuntimeException $error) {
+            $this->assertSame('Registration job failed. Job ID: '.$job->getJobId(), $error->getMessage());
+            $this->assertNull($error->getPrevious());
+            $this->assertStringNotContainsString(self::EMAIL, (string) $error);
+        }
+        $this->assertSame('waiting', $participant->refresh()->response->newsletter_outcome);
+        $this->assertSame(0, NewsletterSync::sole()->attempts);
+        Http::assertNothingSent();
     }
 
     public function test_newsletter_results_belong_only_to_the_claimed_consent_and_target(): void

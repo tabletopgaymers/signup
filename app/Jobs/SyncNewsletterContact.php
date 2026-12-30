@@ -2,6 +2,7 @@
 
 namespace App\Jobs;
 
+use App\Jobs\Middleware\ProtectRegistrationFailure;
 use App\Models\NewsletterSync;
 use App\Models\Registration;
 use App\Services\MailchimpAudience;
@@ -22,6 +23,11 @@ use Throwable;
 class SyncNewsletterContact implements ShouldQueue
 {
     use Queueable;
+
+    public function middleware(): array
+    {
+        return [new ProtectRegistrationFailure];
+    }
 
     private const BACKOFF = [15, 30, 60, 120, 240, 480, 900];
 

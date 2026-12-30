@@ -68,9 +68,13 @@ Artisan::command('responses:recover', function (RegistrationLifecycle $lifecycle
     if (RegistrationResponse::heroTarget() === null) {
         return;
     }
-    RegistrationResponse::where('origin', app()->environment())->where('transport', RegistrationResponse::mailTransport())
-        ->where('hero_target', RegistrationResponse::heroTarget())->whereNull('settled_at')
-        ->select('id')->lazyById()->each(fn ($row) => $lifecycle->recover($row->id));
+    try {
+        RegistrationResponse::where('origin', app()->environment())->where('transport', RegistrationResponse::mailTransport())
+            ->where('hero_target', RegistrationResponse::heroTarget())->whereNull('settled_at')
+            ->select('id')->lazyById()->each(fn ($row) => $lifecycle->recover($row->id));
+    } catch (Throwable) {
+        throw new RuntimeException('Registration response recovery failed.');
+    }
 })->purpose('Recover missing registration jobs and retire private delivery data');
 
 Schedule::command('responses:recover')->everyMinute()->withoutOverlapping(5);

@@ -2,6 +2,7 @@
 
 use App\Http\Middleware\MicrosoftTestSession;
 use App\Http\Middleware\RequireMicrosoftTestMode;
+use App\Support\RegistrationPrivacy;
 use Illuminate\Foundation\Application;
 use Illuminate\Foundation\Bootstrap\LoadConfiguration;
 use Illuminate\Foundation\Configuration\Exceptions;
@@ -24,6 +25,7 @@ $app = Application::configure(basePath: dirname(__DIR__))
     })
     ->withExceptions(function (Exceptions $exceptions): void {
         $exceptions->dontFlash(['cf-turnstile-response']);
+        $exceptions->report(RegistrationPrivacy::report(...));
 
         $exceptions->shouldRenderJsonWhen(
             fn (Request $request) => $request->is('api/*') || $request->expectsJson(),
